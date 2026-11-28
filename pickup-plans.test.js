@@ -40,7 +40,7 @@ for (const id of ['paguemenos','drogariasaopaulo']) {
       product:async sku=>[{sku,sellerId:'1',name:sku==='11'?'Produto A':'Produto B'}],
       basket:async rows=>rows.map(({offer,quantity})=>({
         ...offer,requestedQuantity:quantity,localStatus:'available',
-        currentPrice:rows.length===2?8:4,methods:[method(rows.length===2?'Centro':offer.name)],
+        currentPrice:rows.length===2?8:4,methods:[{...method(rows.length===2?'Centro':offer.name),shippingEstimate:offer.sku==='11'?'30m':'2h'}],
       })),
     };
     const out=t.mock.method(console,'log',()=>{});
@@ -49,9 +49,10 @@ for (const id of ['paguemenos','drogariasaopaulo']) {
     const {pickupPlans}=JSON.parse(out.mock.calls[0].arguments[0]);
     assert.deepEqual(pickupPlans.plans.map(p=>[p.stopCount,p.totalBRL]),[[1,16],[2,8]]);
     assert.equal(pickupPlans.comparison.savingsBRL,8);
+    assert.deepEqual(pickupPlans.plans[0].stops[0].pickups.map(p=>p.shippingEstimate),['30m','2h']);
     assert.ok(pickupPlans.plans.every(p=>p.stops.every(s=>s.retailerId===id && s.pickups.every(i=>i.reportedStock===null))));
     await run(source,args,id);
-    assert.match(out.mock.calls.slice(1).map(c=>c.arguments[0]).join('\n'),/Menos lojas[\s\S]+Menor preço estimado[\s\S]+Economia/);
+    assert.match(out.mock.calls.slice(1).map(c=>c.arguments[0]).join('\n'),/Menos lojas[\s\S]+30 minutos[\s\S]+2 horas[\s\S]+Menor preço estimado[\s\S]+Economia/);
   });
 }
 

@@ -16,7 +16,8 @@
     "./compare": "./compare.js",
     "./plan": "./partner-plan.js",
     "./pickup-plans": "./pickup-plans.js",
-    "./branch-inventory": "./branch-inventory.js"
+    "./branch-inventory": "./branch-inventory.js",
+    "./fulfillment-timing": "./fulfillment-timing.js"
   },
   "scripts": {
     "test": "node --test"

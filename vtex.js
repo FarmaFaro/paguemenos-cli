@@ -1,3 +1,4 @@
+import { fulfillmentTiming } from './fulfillment-timing.js';
 import { checkoutOrigin } from './location.js';
 const cents = value => Number.isSafeInteger(value) && value >= 0 ? value / 100 : null;
 const price = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
@@ -136,7 +137,11 @@ export function createRetailer({ name, site, prepareSearch, compositionEvidence 
       }) });
     const data = await response.json();
     if (!Array.isArray(data.items) || !Array.isArray(data.logisticsInfo)) throw new Error('Unexpected simulation response');
-    return requested.map(({offer,quantity}) => quoteLine(offer,quantity,data, location.geoCoordinates ? 'verified_for_coordinates' : 'verified_for_cep'));
+    const points = new Map();
+    for (const point of Array.isArray(data.pickupPoints) ? data.pickupPoints : []) {
+      if (point?.id) points.set(point.id, points.has(point.id) ? null : point);
+    }
+    return requested.map(({offer,quantity}) => quoteLine(offer,quantity,data,points, location.geoCoordinates ? 'verified_for_coordinates' : 'verified_for_cep'));
   }
   async function local(offer, zipcode, quantity = 1) {
     const [result] = await basket([{offer,quantity}],zipcode);
@@ -145,7 +150,7 @@ export function createRetailer({ name, site, prepareSearch, compositionEvidence 
   return { name, site, search, product, byGtin, facts, factsByGtin, local, basket };
 }
 
-function quoteLine(offer, quantity, data, verifiedScope) {
+function quoteLine(offer, quantity, data, points, verifiedScope) {
   const index = data.items.findIndex(i => String(i.id) === offer.sku && String(i.seller) === offer.sellerId);
   const item = data.items[index];
   const logistics = data.logisticsInfo.find(l => l.itemIndex === index && (l.itemId == null || String(l.itemId) === offer.sku));
@@ -154,7 +159,7 @@ function quoteLine(offer, quantity, data, verifiedScope) {
   const methods = slas.map(s => ({ channel: s.deliveryChannel, service: s.id, feeBRL: cents(s.price),
     pickupPointId: s.pickupPointId || null, branch: s.pickupStoreInfo?.friendlyName || null,
     distanceKm: Number.isFinite(s.pickupDistance) && s.pickupDistance >= 0 ? s.pickupDistance : null,
-    address: s.pickupStoreInfo?.address || null }));
+    address: s.pickupStoreInfo?.address || null, ...fulfillmentTiming(s, points.get(s.pickupPointId)) }));
   return { ...offer, priceScope: verified ? verifiedScope : 'anonymous_online',
     localStatus: verified ? 'available' : item?.availability === 'withoutStock' ? 'unavailable' : 'unverified',
     ...(verified ? { currentPrice: cents(item.sellingPrice), listPrice: cents(item.listPrice) } : {}),

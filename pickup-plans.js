@@ -72,11 +72,21 @@ function pickupMethods(product) {
   return (product.methods ?? []).filter(m => m.channel === 'pickup-in-point' && m.pickupPointId);
 }
 
+// The checkout may give different preparation estimates for two items at one stop.
+function lineTiming(product, firstMethod, first) {
+  const methods = first ? [firstMethod] : pickupMethods(product).filter(m => m.pickupPointId === firstMethod.pickupPointId);
+  const [choice] = methods;
+  if (!choice || !methods.every(m => m.shippingEstimateDate === choice.shippingEstimateDate &&
+    m.shippingEstimate === choice.shippingEstimate)) return {};
+  return {...(choice.shippingEstimateDate && {shippingEstimateDate:choice.shippingEstimateDate}),
+    ...(choice.shippingEstimate && {shippingEstimate:choice.shippingEstimate})};
+}
+
 function pickupBlock(id, method, products, indices, items) {
   return [{retailerId:id, id:method.pickupPointId, branchId:directoryId(id,method), name:method.branch, address:method.address,
     distanceKm:method.distanceKm, pickups:products.map((p,j) => ({
       item:indices[j], sku:p.sku, name:p.name, type:p.type, packs:items[indices[j]].quantity ?? 1,
-      unitPriceBRL:p.currentPrice, reportedStock:null, evidence:'quoted_pickup',
+      unitPriceBRL:p.currentPrice, reportedStock:null, evidence:'quoted_pickup', ...lineTiming(p,method,j===0),
     }))}];
 }
 

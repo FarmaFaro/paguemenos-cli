@@ -1,3 +1,4 @@
+import {describePickupEstimate} from './fulfillment-timing.js';
 import {describeUnfilled, describePickupStop, describePlanDifference} from './pickup-plans.js';
 import {hasPickupOffer} from './branch-shopping.js';
 import { confirmCliNames } from 'drogasil-cli/cli-name-confirmation';
@@ -131,7 +132,10 @@ export async function run(source, argv, bin, {choicesFor} = {}) {
         console.log(titles[plan.objective]+' · '+total+' · '+distance);
         for (const [i,stop] of plan.stops.entries()) {
           console.log((i+1)+'. '+describePickupStop(stop));
-          for (const p of stop.pickups) console.log('   '+p.packs+' × '+p.name);
+          for (const p of stop.pickups) {
+            const estimate = describePickupEstimate(p);
+            console.log('   '+p.packs+' × '+p.name+(estimate ? ' · previsão de retirada: '+estimate : ''));
+          }
         }
         for (const line of plan.unfilled ?? []) console.log('Pendente: '+describeUnfilled(line));
       }
@@ -321,7 +325,10 @@ function printQuotes(rows) {
     'Origem do preço':row.priceScope, Atendimento:row.pickupAtStore ? ({
       offered:'Retirada oferecida nesta loja',not_offered:'Sem oferta de retirada nesta loja',
       unconfirmed:'Retirada não confirmada',lookup_failed:'Falha na consulta'})[row.pickupAtStore] : row.localStatus,
-    'Qtd. solicitada':row.requestedQuantity, 'Retirada ofertada':row.methods?.filter(m=>m.channel==='pickup-in-point').map(m=>m.branch||m.pickupPointId).join(', ')||'—',
+    'Qtd. solicitada':row.requestedQuantity, 'Retirada ofertada':row.methods?.filter(m=>m.channel==='pickup-in-point').map(m=>{
+      const estimate = describePickupEstimate(m);
+      return [m.branch||m.pickupPointId,estimate && 'previsão de retirada: '+estimate].filter(Boolean).join(' · ');
+    }).join(', ')||'—',
   })));
 }
 
