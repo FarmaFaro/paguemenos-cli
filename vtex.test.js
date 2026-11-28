@@ -110,3 +110,22 @@ test('catalog facts work without sellers, quotes or location', async () => {
   }
   assert.deepEqual(calls,['Marca','skuId:12','alternateIds_Ean:' + item.ean]);
 });
+
+test('checkout dates stay with their service and schedules with their exact pickup point', async () => {
+  const hours = [{DayOfWeek:6,OpeningTime:'08:00:00',ClosingTime:'20:00:00'}];
+  const service = {deliveryChannel:'pickup-in-point',pickupPointId:'A',shippingEstimate:'60m',
+    shippingEstimateDate:'2026-05-12T11:53:00-03:00'};
+  const data = {items:[{id:'8',seller:'1',quantity:1,availability:'available'}],
+    logisticsInfo:[{itemIndex:0,slas:[service,{...service,pickupPointId:'B',shippingEstimate:'soon',shippingEstimateDate:'2026-02-31T12:00:00Z'},
+      {deliveryChannel:'delivery',shippingEstimate:'1bd'}]}],
+    pickupPoints:[{id:'B',businessHours:hours},{id:'A',businessHours:hours},{id:'B',businessHours:[]}]};
+  const retailer = createRetailer({name:'Test',site:'https://example.test'},async()=>Response.json(data));
+  const quote = await retailer.local({sku:'8',sellerId:'1'},'01001000');
+  const [a,b,delivery] = quote.methods;
+  assert.deepEqual([a.shippingEstimate,a.shippingEstimateDate,a.pickupHours],
+    ['60m',service.shippingEstimateDate,[{dayOfWeek:6,opens:'08:00:00',closes:'20:00:00'}]]);
+  assert.deepEqual([b.shippingEstimate,b.shippingEstimateDate,b.pickupHours],[null,null,null]);
+  assert.equal(delivery.shippingEstimate,'1bd');
+  assert.equal(delivery.pickupHours,undefined);
+  assert.equal(quote.localStatus,'available');
+});
