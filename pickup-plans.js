@@ -1,3 +1,4 @@
+import {maxCheckoutLines} from './vtex.js';
 import {directoryId} from './fixed-store.js';
 import {routeFinder} from 'drogasil-cli';
 
@@ -122,6 +123,39 @@ function quoteProblem(quote) {
   return null;
 }
 
+// First check groups suggested by individual pickup offers and the remaining
+// items of each split. Only a joint checkout can confirm either stop.
+function* candidatePickupGroups(indices, blocks) {
+  if (indices.length < 3) return;
+  const stores = new Map();
+  for (const [stop] of blocks) {
+    if (stop.pickups.length !== 1) continue;
+    const key = stop.branchId ?? stop.id;
+    if (!stores.has(key)) stores.set(key, new Set());
+    stores.get(key).add(stop.pickups[0].item);
+  }
+  for (const group of [...stores.values()].sort((a,b) => b.size - a.size)) {
+    if (group.size < 2 || group.size >= indices.length) continue;
+    if (group.size <= maxCheckoutLines) yield indices.filter(i => group.has(i));
+    const remaining = indices.length - group.size;
+    if (remaining >= 2 && remaining <= maxCheckoutLines) yield indices.filter(i => !group.has(i));
+  }
+
+  // Checkout sometimes reveals a branch that was absent from every individual
+  // offer. Generate the remaining combinations lazily, largest groups first.
+  for (let size = Math.min(maxCheckoutLines, indices.length - 1); size >= 2; size--) {
+    const positions = Array.from({length:size}, (_,i) => i);
+    while (true) {
+      yield positions.map(p => indices[p]);
+      let j = size - 1;
+      while (j >= 0 && positions[j] === indices.length - size + j) j--;
+      if (j < 0) break;
+      positions[j]++;
+      for (let k = j + 1; k < size; k++) positions[k] = positions[k-1] + 1;
+    }
+  }
+}
+
 async function collectPartnerBlocks(result, items, quoteSubset) {
   const id = result.retailerId;
   const indices = items.map((_,i) => i);
@@ -136,7 +170,7 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
 
   // The checkout must quote the actual seller and the combined pack count.
   // Expand a combined line back to its original positions only after verification.
-  async function checkSelection(subset, products) {
+  async function checkSelection(subset, products, alternative = true) {
     const groups = new Map();
     for (const [j,p] of products.entries()) {
       const key = JSON.stringify([p.sku,p.sellerId]);
@@ -146,14 +180,15 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
     const grouped = [...groups.values()];
     // The checkout may consolidate the same SKU from different sellers.
     if (new Set(grouped.map(g=>g.product.sku)).size !== grouped.length) return;
+    if (grouped.length > maxCheckoutLines) { limited = true; return; }
     const chosen = grouped.map(({product,indices}) => ({
       query:String(product.sku), selectedSku:String(product.sku), sellerId:product.sellerId,
       quantity:indices.reduce((sum,i)=>sum+(items[i].quantity ?? 1),0),
     }));
     const key = JSON.stringify(chosen);
     if (!fixedCache.has(key)) {
-      if (jointChecks >= 24) { limited = true; return; }
-      jointChecks++;
+      if (alternative && jointChecks >= 24) { limited = true; return; }
+      if (alternative) jointChecks++;
       fixedCache.set(key,quoteSubset(id,grouped.map(g=>g.indices[0]),chosen));
     }
     try {
@@ -172,6 +207,14 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
 
   async function checkCombinations(subset, quote) {
     if (subset.length < 2) return;
+    const selected = subset.map(i => result.tables?.[i]?.verifiedChoices);
+    if (selected.every(rows => rows?.length === 1 && rows[0].sku && rows[0].sellerId)) {
+      const products = selected.map(([offer]) => offer);
+      if (new Set(products.map(p => p.sku)).size < products.length) {
+        await checkSelection(subset,products,false);
+        return;
+      }
+    }
     if (quote.items?.length === subset.length) {
       const products=quote.items;
       if (products.every(p=>p.sku && p.sellerId) && new Set(products.map(p=>p.sku)).size < products.length) {
@@ -203,6 +246,12 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
   const quoteCache = new Map();
   const check = async subset => {
     const key = JSON.stringify(subset.map(i => items[i]));
+    // Reuse the initial catalog pass if each line has exactly one eligible
+    // product and seller. Seller, packs and branch still require a joint quote.
+    const selected = subset.map(i => result.tables?.[i]?.verifiedChoices);
+    if (subset.length > 1 && selected.every(rows => rows?.length === 1 && rows[0].sku && rows[0].sellerId)) {
+      return checkSelection(subset, selected.map(([offer]) => offer), false);
+    }
     if (!quoteCache.has(key)) quoteCache.set(key,quoteSubset(id,subset));
     try {
       const quote = await quoteCache.get(key);
@@ -221,21 +270,22 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
       await checkCombinations(subset,quote);
     } catch { failures.push({itemIndices:subset,reason:'lookup_failed'}); }
   };
-  // For each chain check its locally resolvable part together as well as
-  // separate visits. Bound additional outbound calls on long shopping lists.
-  if (available.length > 4) limited = true;
-  if (available.length > 1 && available.length < items.length) await check(available);
-  // Four eligible lines have four different three-item pickup quotes. Only
-  // checkout can establish whether one branch accepts those items together.
-  if (available.length === 4) {
-    for (const omitted of available) await check(available.filter(i => i !== omitted));
-  }
-  if (available.length >= 3 && available.length <= 4) {
-    for (let j=0; j<available.length; j++) {
-      for (let k=j+1; k<available.length; k++) await check([available[j],available[k]]);
+  if (available.length > 1 && available.length < items.length && available.length <= maxCheckoutLines) await check(available);
+  if (available.length > maxCheckoutLines) limited = true;
+  for (const i of available) await check([i]);
+  // At most 25 additional intermediate groups per chain, independent of the
+  // basket size. This covers every proper group of two or more in five lines.
+  const checkedGroups = new Set();
+  for (const group of candidatePickupGroups(available, blocks)) {
+    const key = group.join(',');
+    if (checkedGroups.has(key)) continue;
+    if (checkedGroups.size >= 25) {
+      limited = true;
+      break;
     }
+    checkedGroups.add(key);
+    await check(group);
   }
-  for (const i of available.slice(0,12)) await check([i]);
   return {blocks, failures, limited, singleOutcomes};
 }
 

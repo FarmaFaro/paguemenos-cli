@@ -1,5 +1,6 @@
 import { hasPickupOffer, physicalShopping, permitsStockExpansion, referenceDetails } from './branch-shopping.js';
 import { inventoryConfig } from './branch-inventory.js';
+import { maxCheckoutLines } from './vtex.js';
 import { crossRetailerPlans } from './pickup-plans.js';
 import { fixedStoreSource, quoteLocalOptions, quotePresentationOptions } from './compare.js';
 import { resolveMedication } from 'drogasil-cli';
@@ -151,6 +152,9 @@ export async function quoteShoppingList(retailer, source, items, origin, resolve
     }
   }
   if(lines.length!==items.length) return withInventory({retailerId:retailer,status:'choose_products',tables});
+  // Keep the item tables so the planner can quote smaller pickup groups.
+  if (new Set(lines.map(line => JSON.stringify([line.sku,line.sellerId]))).size > maxCheckoutLines)
+    return withInventory({retailerId:retailer,status:'checkout_group_limit',tables});
   let checkout;
   try { checkout = await retailerBasket({retailer,items:lines,zipcode:origin},source); }
   catch (error) {
