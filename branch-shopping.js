@@ -120,7 +120,8 @@ export async function physicalShopping(retailer, source, items, selections, orig
   const incomplete=directoryFailed || feedFailed || distanceUnknown || !feed ||
     [...stocks.values()].some(s=>!s.stores.length || s.stores.some(b=>b.quantity==null));
   const coverage={scope:'branches_returned_by_retailer_locator',checkedStores:initial.length,radiusKm:initial.at(-1)?.distanceKm ?? null,
-    allZero,canExpand:canExpand && !expanded,stockUnknown:incomplete};
+    allZero,canExpand:canExpand && !expanded,stockUnknown:incomplete,
+    ...(!allowExpansion && {expansionBlockedByCheckout:true})};
   const coordinatesFor=async()=>new Map(unique.filter(s=>Number.isFinite(s.address?.latitude) && Number.isFinite(s.address?.longitude))
     .map(s=>[s.id,s.address]));
   const plan=await planFromInventory(prepared,stocks,{store:store ? 'nearest' : undefined,nearestStore:initial[0],coverage,coordinatesFor,includeBranchChoices,

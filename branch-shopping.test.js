@@ -72,6 +72,10 @@ test('expansion requires affirmative opt-in and fresh zeros for every option; al
   const lines=[match([one]),match([two])];
   const nearby=await physicalShopping(retailer,source,items,lines,origin,{},config);
   assert.equal(nearby.coverage.checkedStores,30);assert.equal(nearby.coverage.canExpand,true);assert.equal(nearby.expandedSearch,undefined);
+  const blocked=await physicalShopping(retailer,source,items,lines,origin,{allowExpansion:false,expandSearch:true},config);
+  assert.equal(blocked.coverage.allZero,true);
+  assert.equal(blocked.coverage.expansionBlockedByCheckout,true);
+  assert.equal(blocked.expandedSearch,undefined);
   const wider=await physicalShopping(retailer,source,items,lines,origin,{expandSearch:true},config);
   assert.equal(wider.expandedSearch.checkedStores,50);assert.equal(wider.expandedSearch.stores.length,10);
   assert.equal(wider.expandedSearch.stores[0].id,'31');assert.equal(wider.plans[0].stops[0].id,'45');
