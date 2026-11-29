@@ -441,3 +441,30 @@ test('a five-item basket compares a dense stock directory with a discounted join
     assert.equal(result.searchLimited,false);
   }
 });
+
+test('a cheaper third-chain pickup survives dense two-chain options for the same five packs', async () => {
+  const items = Array.from({length:5},(_,i)=>({query:'Produto '+i}));
+  const stores = Array.from({length:30},(_,i)=>({
+    id:'branch-'+i,name:'Loja '+i,quantity:1,distanceKm:(i+1)/10,
+  }));
+  const stock = {retailerId:'drogasil',branchChoices:items.map(({query},i)=>i >= 3 ? [] :
+    stores.map(store=>({sku:String(i),name:query,packs:1,unitPriceBRL:10,store})))};
+  const points = Array.from({length:8},(_,i)=>method('retirada-'+i));
+  const available = {status:'matches',choices:[{}]};
+  const pm = {retailerId:'paguemenos',tables:items.map(()=>available)};
+  const dsp = {retailerId:'drogariasaopaulo',tables:items.map((_,i)=>i===0 ? available : {status:'no_match'})};
+  function quote(id,indices) {
+    return {items:indices.map(i=>({name:items[i].query,sku:String(i),requestedQuantity:1,
+      currentPrice:id==='drogariasaopaulo' ? 9.8 : i<3 ? 12 : 5,
+      localStatus:'available',methods:points})),commonPickupPoints:points.map(p=>({id:p.pickupPointId}))};
+  }
+  Object.assign(pm,quote(pm.retailerId,[0,1,2,3,4]));
+  for (const sources of [[stock,pm,dsp],[dsp,pm,stock]]) {
+    const report = await crossRetailerPlans(sources,items,quote);
+    assert.deepEqual(report.plans.map(p=>[p.stopCount,p.totalBRL]),[[1,46],[3,39.8]]);
+    assert.equal(report.searchLimited,false);
+    assert.equal(report.comparison.savingsBRL,6.2);
+    const picks = report.plans[1].stops.flatMap(s=>s.pickups.map(p=>[p.item,s.retailerId]));
+    assert.deepEqual(picks.sort((a,b)=>a[0]-b[0]).map(p=>p[1]),['drogariasaopaulo','drogasil','drogasil','paguemenos','paguemenos']);
+  }
+});

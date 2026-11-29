@@ -414,15 +414,12 @@ function bestPlans(blocks, count) {
     if (reachable.size - skipped < covered) return;
     if (++nodes > 50000 || (nodes % 64 === 0 && performance.now() > deadline)) { limited = true; return; }
     while (i < count && (usedItems.has(i) || !reachable.has(i))) i++;
-    if (reachable.size - skipped === covered && fewest && usedStops.size > fewest.plan.stopCount) {
-      // This branch cannot cover more items or win on stops. Even discounts
-      // seen only in joint checkout count toward the optimistic price bound.
-      let lowerCost = cost;
-      for (let j = i; j < count; j++) {
-        if (reachable.has(j) && !usedItems.has(j)) lowerCost += minimumLineCost[j];
-      }
-      if (lowerCost === Infinity || (cheapest && (lowerCost > cheapest.rank[0] ||
-          (lowerCost === cheapest.rank[0] && usedStops.size > cheapest.plan.stopCount)))) return;
+    // When at most the incumbent coverage is possible, every remaining
+    // reachable line must be included to tie it. Its cheapest observed line
+    // price is a lower bound, including prices offered only in joint quotes.
+    let lowerCost = cost;
+    for (let j = i; j < count; j++) {
+      if (reachable.has(j) && !usedItems.has(j)) lowerCost += minimumLineCost[j];
     }
     if (i === count) return consider(selected,cost,usedItems.size);
     for (const block of byItem[i]) {
@@ -430,9 +427,17 @@ function bestPlans(blocks, count) {
       if (block.indices.some(j => usedItems.has(j))) continue;
       const quoted = block.stops.filter(stop => stop.pickups.some(p => p.evidence === 'quoted_pickup')).map(keyOf);
       if (quoted.some(key => usedStops.has(key)) || block.keys.some(key => quotedStops.has(key))) continue;
+      const added = block.keys.filter(k => !usedStops.has(k));
+      if (reachable.size - skipped === covered && fewest) {
+        const stops = usedStops.size + added.length;
+        const price = lowerCost + block.premium;
+        const canImproveStops = stops <= fewest.plan.stopCount;
+        const canImprovePrice = Number.isFinite(price) && (!cheapest || price < cheapest.rank[0] ||
+          (price === cheapest.rank[0] && stops <= cheapest.plan.stopCount));
+        if (!canImproveStops && !canImprovePrice) continue;
+      }
       quoted.forEach(key => quotedStops.add(key));
       block.indices.forEach(j => usedItems.add(j));
-      const added = block.keys.filter(k => !usedStops.has(k));
       added.forEach(k => usedStops.add(k));
       selected.push(block);
       visit(i+1,cost+block.cost,skipped);
@@ -444,6 +449,16 @@ function bestPlans(blocks, count) {
     // A branch may fulfill later items even when this line is missing or
     // incompatible with a joint quote. A complete result prunes every skip.
     if (allowPartial && !limited && reachable.size - skipped > covered) visit(i+1,cost,skipped+1);
+  }
+  // Price each block relative to the cheapest verified lines it covers.
+  // A joint quote can cost more than one line and still be the best purchase.
+  for (const entries of byItem) {
+    for (const entry of entries) {
+      entry.premium = Number.isFinite(entry.cost) ?
+        entry.indices.reduce((extra, j) => extra - minimumLineCost[j], entry.cost) : Infinity;
+      if (entry.indices.length === count) consider([entry],entry.cost,count);
+    }
+    entries.sort((a,b) => a.premium - b.premium || b.indices.length - a.indices.length);
   }
   // Prioritize complete itineraries within the search budget.
   if (reachable.size === count) visit(0,0,0);

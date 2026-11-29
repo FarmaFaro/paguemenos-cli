@@ -387,7 +387,8 @@ function printShoppingResult(result) {
     for (const plan of itinerary.plans) {
       const total=plan.totalBRL == null ? 'total a confirmar' : money.format(plan.totalBRL);
       const distance=plan.roundTripKm == null ? 'distância a confirmar' : plan.roundTripKm.toFixed(2)+' km de ida e volta em linha reta';
-      console.log(titles[plan.objective]+' · '+total+' · '+distance);
+      const scope = result.pickupPlans.searchLimited || result.pickupPlans.lookupFailures.length ? ' entre as combinações verificadas' : '';
+      console.log(titles[plan.objective]+scope+' · '+total+' · '+distance);
       for (const [i,stop] of plan.stops.entries()) {
         console.log((i+1)+'. '+describePickupStop(stop));
         for (const p of stop.pickups) {
