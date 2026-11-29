@@ -1,5 +1,6 @@
 import {maxCheckoutLines} from './vtex.js';
 import {directoryId} from './fixed-store.js';
+import {pickupVerificationStatus} from './pickup-verification.js';
 import {routeFinder} from 'drogasil-cli';
 import {tableLabel} from 'drogasil-cli/retailer-workflows';
 
@@ -89,7 +90,7 @@ function pickupBlock(id, method, products, indices, items) {
     distanceKm:method.distanceKm, pickups:products.map((p,j) => ({
       item:indices[j], sku:p.sku, ...(p.sellerId && {sellerId:p.sellerId}), name:p.name, type:p.type, packs:items[indices[j]].quantity ?? 1,
       unitPriceBRL:p.currentPrice, reportedStock:null, evidence:'quoted_pickup',
-      ...(p.pickupVerification && p.pickupVerification.status !== 'verified' && {pickupCoverageIncomplete:true}), ...lineTiming(p,method,j===0),
+      ...(p.pickupVerification && pickupVerificationStatus(p) !== 'verified' && {pickupCoverageIncomplete:true}), ...lineTiming(p,method,j===0),
     }))}];
 }
 
@@ -163,7 +164,7 @@ function quoteProblem(quote) {
     return 'lookup_failed';
   }
   if (['unconfirmed','unverified','unresolved_items'].includes(quote.status) ||
-      rows.some(p => p.localStatus === 'unverified' || p.pickupVerification?.status === 'incomplete')) {
+      rows.some(p => p.localStatus === 'unverified' || pickupVerificationStatus(p) === 'incomplete')) {
     return 'pickup_unknown';
   }
   return null;

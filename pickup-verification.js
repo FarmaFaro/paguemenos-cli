@@ -1,3 +1,10 @@
+// A quote can identify the requested branch even when the directory omits
+// another pickup point. Keep the original counts on the quote for provenance.
+export function pickupVerificationStatus(row) {
+  const status = row.pickupVerification?.status;
+  return status === 'incomplete' && row.pickupAtStore === 'offered' ? 'verified' : status;
+}
+
 // Bind pickup offers to the physical retail banner before returning a purchase option.
 export function withVerifiedPickup(catalog, banner, directory) {
   async function basket(lines, origin) {

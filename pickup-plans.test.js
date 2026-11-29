@@ -5,6 +5,21 @@ import {crossRetailerPlans, describePlanDifference, describePickupStop} from './
 
 const method = id=>({channel:'pickup-in-point',pickupPointId:id,branch:id,distanceKm:1});
 
+test('a complete quote for the chosen branch survives an unidentified pickup point elsewhere', async () => {
+  for (const fixed of [true,false]) {
+    const product={sku:'20',name:'Produto',localStatus:'available',requestedQuantity:1,currentPrice:5,
+      methods:[method('paguemenos00001_xyz')], pickupVerification:{status:'incomplete',unknownPoints:1},
+      ...(fixed && {pickupAtStore:'offered'})};
+    const result={retailerId:'paguemenos',planningScope:'one_pack_alternatives',products:[product]};
+    const basket=await crossRetailerPlans([result],[{query:'Produto'}],assert.fail);
+    const pick=basket.plans[0].stops[0].pickups[0];
+    assert.equal(pick.evidence,'quoted_pickup');
+    assert.equal(pick.reportedStock,null);
+    assert.equal(Boolean(pick.pickupCoverageIncomplete),!fixed);
+    if (fixed) assert.deepEqual(basket.lookupFailures,[]);
+  }
+});
+
 test('adding a chain preserves a confirmed basket and permits a split when a partner has physical stock', async () => {
   const items = [{query:'Primeiro'},{query:'Segundo'}];
   const quote = {sku:'20',name:'Segundo',localStatus:'available',requestedQuantity:1,currentPrice:5,
