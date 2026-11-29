@@ -89,6 +89,37 @@ test('shopper tradeoff distinguishes longer, shorter, equal and unknown round tr
   assert.match(describe(null), /diferença de distância a confirmar/);
 });
 
+test('four eligible items keep a verified three-item pickup in both purchase objectives', async () => {
+  const items = ['Primeiro','Segundo','Terceiro','Quarto','Fora do catálogo'].map(query => ({query}));
+  for (const extraLine of [false, true]) {
+    const lines = extraLine ? items : items.slice(0, 4);
+    const retailer = {retailerId:'paguemenos', tables:lines.map((_,i) =>
+      i < 4 ? {status:'matches', choices:[{}]} : {status:'no_match'})};
+    // The second item has a separate pickup. The other three are cheaper
+    // individually, but checkout also offers all three at a single branch.
+    const calls = [];
+    const r = await crossRetailerPlans([retailer], lines, async (_, indices) => {
+      const key = indices.join(',');
+      calls.push(key);
+      const joint = key === '0,2,3';
+      if (!joint && indices.length !== 1) return {items:[]};
+      const branch = joint ? 'Centro' : 'Individual-' + indices[0];
+      return {
+        items:indices.map(i => ({sku:String(i), name:items[i].query, localStatus:'available',
+          requestedQuantity:1, currentPrice:joint ? 3 : 2, methods:[method(branch)]})),
+        commonPickupPoints:[{id:branch}],
+      };
+    });
+    const basket = extraLine ? r.partialBasket : r;
+    assert.deepEqual(basket.plans.map(p => [p.objective,p.stopCount,p.totalBRL]),
+      [['fewest_stores',2,11],['lowest_price',4,8]]);
+    assert.deepEqual(basket.plans[0].stops.find(s=>s.id==='Centro').pickups.map(p=>p.item),[0,2,3]);
+    assert.equal(new Set(calls).size,calls.length);
+    assert.equal(r.searchLimited,false);
+    if (extraLine) assert.deepEqual(basket.plans[0].unfilled.map(row=>row.item),[4]);
+  }
+});
+
 test('pickup stop keeps a branch name and its address without duplicating a street in the name', () => {
   const address={street:'Rua da Pracinha',number:7};
   assert.equal(describePickupStop({name:'Filial Praça -',address}),'Filial Praça — Rua da Pracinha, 7');
