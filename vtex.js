@@ -3,6 +3,8 @@ import { checkoutOrigin } from './location.js';
 const cents = value => Number.isSafeInteger(value) && value >= 0 ? value / 100 : null;
 const price = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 
+export const maxCheckoutLines = 20;
+
 export function validGtin(code) {
   if (!/^(?:\d{8}|\d{12,14})$/.test(code) || /^0+$/.test(code)) return false;
   const digits = [...code].reverse().map(Number);
@@ -116,7 +118,7 @@ export function createRetailer({ name, site, prepareSearch, compositionEvidence 
   }
   async function basket(lines, origin) {
     const location = checkoutOrigin(origin);
-    if (!Array.isArray(lines) || !lines.length || lines.length > 20) {
+    if (!Array.isArray(lines) || !lines.length || lines.length > maxCheckoutLines) {
       throw new TypeError('Invalid CEP or basket');
     }
     const distinct = new Map();
