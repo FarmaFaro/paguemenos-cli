@@ -324,7 +324,8 @@ function printQuotes(rows) {
     Medicamento:row.name, Tipo:row.type??catalogType(row), Preço:row.currentPrice,
     'Origem do preço':row.priceScope, Atendimento:row.pickupAtStore ? ({
       offered:'Retirada oferecida nesta loja',not_offered:'Sem oferta de retirada nesta loja',
-      unconfirmed:'Retirada não confirmada',lookup_failed:'Falha na consulta'})[row.pickupAtStore] : row.localStatus,
+      unconfirmed:'Retirada não confirmada',lookup_failed:'Falha na consulta'})[row.pickupAtStore] :
+      row.fulfillmentReason === 'no_method_for_origin' ? 'Sem oferta de entrega ou retirada neste local' : row.localStatus,
     'Qtd. solicitada':row.requestedQuantity, 'Retirada ofertada':row.methods?.filter(m=>m.channel==='pickup-in-point').map(m=>{
       const estimate = describePickupEstimate(m);
       return [m.branch||m.pickupPointId,estimate && 'previsão de retirada: '+estimate].filter(Boolean).join(' · ');

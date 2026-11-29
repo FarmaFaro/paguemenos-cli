@@ -31,6 +31,7 @@ function atBranch(retailer, branch, quote, offer, quantity) {
       Array.isArray(quote.methods) && quote.methods.length && pickup.every(m => directoryId(retailer,m) !== null)))) pickupAtStore = 'not_offered';
   const price = methods.length ? quote : offer;
   return {...price, methods, requestedQuantity:quantity, branchQuantity:null, pickupAtStore,
+    ...(exact && quote.fulfillmentReason && {fulfillmentReason:quote.fulfillmentReason}),
     ...(exact && quote.pickupVerification && {pickupVerification:quote.pickupVerification}),
     localStatus:pickupAtStore === 'lookup_failed' ? 'lookup_failed' : methods.length ? 'available' : 'unverified'};
 }
