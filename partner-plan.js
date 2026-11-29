@@ -10,7 +10,7 @@ import { retailerComparison, retailerBasket, tableLabel } from 'drogasil-cli/ret
 const words = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu,'')
   .toLowerCase().replace(/[^\p{L}0-9]+/gu,' ').trim();
 
-export function matchesRequestedBrand(product,requested) {
+export function matchesRequestedBrand(product,requested,query) {
   const brand = words(product.brand), family = words(requested);
   if (family && product.type === 'Genérico' && words(product.manufacturer) === family) return true;
   const trade = words(product.requestedTradeName);
@@ -21,6 +21,12 @@ export function matchesRequestedBrand(product,requested) {
   }
   if (!brand || !family) return false;
   if (brand === family || matchesRetailBrandLine(product,requested)) return true;
+  // Some clients put only the product line in the brand field. Require the
+  // shopper's full phrase to independently identify the same brand, line and volume.
+  if (query && matchesRetailBrandLine(product,query) && matchesRetailBrandLine(product,brand+' '+family)) {
+    const requestedWords = new Set(words(query).split(' '));
+    if (family.split(' ').every(word => requestedWords.has(word))) return true;
+  }
   // The family must name this retailer-declared brand and appear verbatim
   // in the title. A competitor mentioning the same line cannot qualify.
   return (' '+family+' ').includes(' '+brand+' ') && (' '+words(product.name)+' ').includes(' '+family+' ');
@@ -29,8 +35,8 @@ export function matchesRequestedBrand(product,requested) {
 // A shopper may abbreviate a generic manufacturer to the first complete word.
 // Take a shortened name only when the product title confirms the full catalog
 // brand and exactly one distinct brand in this presentation fits it.
-export function selectBrandOptions(products, requested, includeGenerics) {
-  const exact = products.filter(p => matchesRequestedBrand(p,requested));
+export function selectBrandOptions(products, requested, includeGenerics, query) {
+  const exact = products.filter(p => matchesRequestedBrand(p,requested,query));
   const accepted = new Set(exact);
   const short = words(requested);
   if (!exact.length && /^\p{L}{4,}$/u.test(short) &&
@@ -127,7 +133,7 @@ export async function quoteShoppingList(retailer, source, items, origin, resolve
     let rows=selection.products ?? [];
     if (item.genericOnly) rows=rows.filter(p=>p.type==='Genérico');
     if (item.brand && rows.length) {
-      const choice = selectBrandOptions(rows,item.brand,item.includeGenerics);
+      const choice = selectBrandOptions(rows,item.brand,item.includeGenerics,item.query);
       if (choice.needsBrandChoice) {
         selections.push({...selection, status:'choose_manufacturer', products:[], brands:choice.brands});
         tables.push({query:item.query,status:'choose_manufacturer',brands:choice.brands,choices:[]});

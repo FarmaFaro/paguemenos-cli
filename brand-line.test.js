@@ -107,3 +107,18 @@ test('a shopper can retain the retail line with the brand at the end',()=>{
   assert.ok(matchesRequestedBrand(product,requested));
   assert.equal(matchesRequestedBrand({...product,brand:'Concorrente'},requested),false);
 });
+
+test('a separately supplied product line still requires the full query to identify its catalog brand and pack', async () => {
+  const {selectBrandOptions} = await import('./partner-plan.js');
+  for (const [brand,line] of [['Dauf','Pro Soro'],['Marca Exemplo','Linha Plus']]) {
+    const query = line+' '+brand+' de 500 mL';
+    const target = {brand, name:'Solução '+brand+' '+line+' 0,9% 500ml'};
+    const rows = [target, {...target, name:target.name.replace('500ml','100ml')},
+      {...target,brand:'Outra marca'}, {...target,name:'Kit 2 x '+target.name}];
+    assert.deepEqual(selectBrandOptions(rows,line,false,query).products,[target]);
+    for (const other of [line+' de 500 mL', line+' Outra Marca 500ml', line+' '+brand+' 10 mg', line+' '+brand+' 250ml']) {
+      assert.deepEqual(selectBrandOptions(rows,line,false,other).products,[],other);
+    }
+    assert.deepEqual(selectBrandOptions(rows,'Outra linha',false,query).products,[]);
+  }
+});
