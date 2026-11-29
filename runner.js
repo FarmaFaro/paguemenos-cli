@@ -190,7 +190,7 @@ export async function run(source, argv, bin, {choicesFor} = {}) {
     }
     else if (result.registeredPresentation || result.presentationChoices?.length || (result.status === 'no_match' && result.requestedBrand)) console.log(purchaseCatalogNotice(result));
     else {
-      console.log(result.status);
+      console.log(result.presentationIssues?.length ? purchaseCatalogNotice(result) : result.status);
       const rows=result.candidates??result.products??[];
       if(origin && result.stockEvidence) printQuotes(rows);
       else emit(rows,false,['sku','name','type','currentPrice']);
@@ -399,7 +399,7 @@ function printShoppingResult(result) {
     }
     for (const line of partial?.unfilled ?? []) console.log('Pendente: '+describeUnfilled(line));
     for (const table of result.tables ?? []) {
-      if (table.registeredPresentation || table.presentationChoices?.length || (table.status === 'no_match' && table.requestedBrand)) {
+      if (table.presentationIssues?.length || table.registeredPresentation || table.presentationChoices?.length || (table.status === 'no_match' && table.requestedBrand)) {
         console.log(table.query + ' — ' + purchaseCatalogNotice(table));
       }
     }
@@ -413,7 +413,7 @@ function printShoppingResult(result) {
       '—', result.lowestPricedPickup.currentPrice.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}));
     if (!showOptions) printQuotes(result.products);
     for (const table of result.tables ?? []) {
-      if (table.registeredPresentation) console.log(purchaseCatalogNotice(table));
+      if (table.registeredPresentation || table.presentationIssues?.length) console.log(purchaseCatalogNotice(table));
     }
   }
   else if(result.pendingBrands) console.log('Quer considerar genéricos para '+result.pendingBrands.join(', ')+'?');

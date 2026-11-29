@@ -495,6 +495,7 @@ export async function crossRetailerPlans(results, items, quoteSubset) {
 const reasonText = {
   selected_at_other_retailer:'a pessoa escolheu este item em outra rede',
   catalog_miss:'apresentação não encontrada no catálogo consultado',
+  conflicting_bottle_volume:'o título e a ficha da rede informam volumes diferentes para o frasco',
   reference_missing:'sem referência para identificar essa apresentação',
   presentation_choice:'é preciso escolher a apresentação ou o fabricante',
   catalog_failed:'falha na consulta ao catálogo',
@@ -522,6 +523,7 @@ function lineOutcome(result,report,i) {
   const status = catalog?.status ?? stock?.status;
   if (report.blocks.some(stops => stops.some(s => s.pickups.some(p => p.item === i)))) return 'joint_unconfirmed';
   if (catalog?.needsSelection || stock?.needsSelection || ['ambiguous','choose_manufacturer','choose_reference','presentation_options','conflicting_release'].includes(status)) return 'presentation_choice';
+  if (status === 'incomplete_presentation' && catalog?.presentationIssues?.some(issue => issue.status === 'conflicting_bottle_volume')) return 'conflicting_bottle_volume';
   if (status === 'catalog_lookup_failed' || status === 'source_failed') return 'catalog_failed';
   if (status === 'selected_offer_unavailable' || status === 'selected_at_other_retailer') return status;
   if (['no_match','requested_brand_not_found','preference_unavailable','selected_presentation_unverified'].includes(status)) return 'catalog_miss';

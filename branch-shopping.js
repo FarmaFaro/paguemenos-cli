@@ -26,6 +26,8 @@ function physicalProducts(retailer, offers) {
 // Titles from the reference catalog clarify a pack. Keep the retailer's offer
 // and inventory lists reserved for products verified against its own catalog.
 export function referenceDetails(selection) {
+  if (selection.presentationIssues?.length) return {presentationIssues:selection.presentationIssues,
+    ...(selection.missingFields && {missingFields:selection.missingFields})};
   if (selection.registeredPresentation) {
     const {registeredPresentation,requestedBrand,comparisonOptions,comparisonStatus,comparisonQuoteStatus} = selection;
     return {registeredPresentation,requestedBrand,comparisonOptions,comparisonStatus,comparisonQuoteStatus};
