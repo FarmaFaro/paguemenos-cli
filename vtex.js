@@ -172,3 +172,4 @@ function quoteLine(offer, quantity, data, points, verifiedScope) {
     ...(verified ? { currentPrice: cents(item.sellingPrice), listPrice: cents(item.listPrice) } : {}),
     requestedQuantity: quantity, methods: verified ? methods : [], observedAt: new Date().toISOString() };
 }
+export { withVerifiedPickup } from './pickup-verification.js';

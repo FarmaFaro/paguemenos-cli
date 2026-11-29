@@ -44,6 +44,8 @@ node scripts/collect-directory.mjs data/stores.json.gz
 python3 scripts/check-registered-cities.py data/stores.json.gz "$FARMACIA_POPULAR_XLSX"
 ```
 
+For pickup, the online checkout can label an Extrafarma counter “Pague Menos”. Each individual or joint quote verifies the pickup point's branch code and active banner in the live store locator for the requested origin. The results count excluded other-banner points and unidentified points separately. If the locator fails, a confirmed delivery option can still be shown. A pickup quote confirms the requested number of packs can be collected. Physical shelf quantities require branch inventory.
+
 ### Optional inventory by physical branch
 
 The public locator supplies Pague Menos branch codes, distance from the requested origin, published hours and phone numbers where available. Its coverage is regional. Counts by physical branch need a separate authorized inventory source. No branch feed for either retailer has been verified. The integration can be tested privately with an operator-supplied full snapshot.
