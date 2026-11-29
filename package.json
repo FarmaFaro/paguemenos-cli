@@ -23,6 +23,6 @@
     "test": "node --test"
   },
   "dependencies": {
-    "drogasil-cli": "https://codeload.github.com/godely/drogasil-cli/tar.gz/787d354e3b34244fb04901c0f94c3b52ca1d1d09"
+    "drogasil-cli": "https://codeload.github.com/godely/drogasil-cli/tar.gz/c11b41f9b7317808a9b5f661cb060e71b37e9114"
   }
 }
