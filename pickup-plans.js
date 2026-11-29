@@ -347,13 +347,19 @@ function bestPlans(blocks, count) {
   const tour = routeFinder(stores,coordinates);
   const byItem = Array.from({length:count},() => []);
   const reachable = new Set();
+  const minimumLineCost = Array(count).fill(Infinity);
   for (const stops of blocks) {
     const picks = stops.flatMap(s => s.pickups);
     const indices = picks.map(p => p.item);
     if (!indices.length || new Set(indices).size !== indices.length || indices.some(i => i < 0 || i >= count)) continue;
     indices.forEach(i => reachable.add(i));
-    const prices = picks.map(p => cents(p.unitPriceBRL));
-    const cost = prices.includes(null) ? Infinity : prices.reduce((sum,price,i) => sum + price * picks[i].packs,0);
+    let cost = 0;
+    for (const pick of picks) {
+      const unit = cents(pick.unitPriceBRL);
+      const lineCost = unit == null ? Infinity : unit * pick.packs;
+      minimumLineCost[pick.item] = Math.min(minimumLineCost[pick.item], lineCost);
+      cost += lineCost;
+    }
     for (const stop of stops) {
       const key = keyOf(stop);
       stores.set(key,stop);
@@ -408,6 +414,16 @@ function bestPlans(blocks, count) {
     if (reachable.size - skipped < covered) return;
     if (++nodes > 50000 || (nodes % 64 === 0 && performance.now() > deadline)) { limited = true; return; }
     while (i < count && (usedItems.has(i) || !reachable.has(i))) i++;
+    if (reachable.size - skipped === covered && fewest && usedStops.size > fewest.plan.stopCount) {
+      // This branch cannot cover more items or win on stops. Even discounts
+      // seen only in joint checkout count toward the optimistic price bound.
+      let lowerCost = cost;
+      for (let j = i; j < count; j++) {
+        if (reachable.has(j) && !usedItems.has(j)) lowerCost += minimumLineCost[j];
+      }
+      if (lowerCost === Infinity || (cheapest && (lowerCost > cheapest.rank[0] ||
+          (lowerCost === cheapest.rank[0] && usedStops.size > cheapest.plan.stopCount)))) return;
+    }
     if (i === count) return consider(selected,cost,usedItems.size);
     for (const block of byItem[i]) {
       if (limited) break;
