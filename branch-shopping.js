@@ -38,7 +38,8 @@ export function referenceDetails(selection) {
 function prepare(retailer, items, selections) {
   return selections.map((selection,i) => {
     const item=items[i];
-    const products=physicalProducts(retailer,selection.products ?? []);
+    const offers=selection.products ?? [];
+    const products=physicalProducts(retailer,item.sellerId ? offers.filter(row=>sellers[retailer].has(fold(row.seller))) : offers);
     const status=selection.status==='choose_reference' ? 'ambiguous' : selection.status;
     return {products, table:{...item, label:tableLabel(i), status, quantity:item.quantity ?? 1,
       selectedSku:item.sku, requestedBrandSkus:products.filter(p=>p.role==='requested').map(p=>p.sku),

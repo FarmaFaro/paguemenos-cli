@@ -44,6 +44,8 @@ node scripts/collect-directory.mjs data/stores.json.gz
 python3 scripts/check-registered-cities.py data/stores.json.gz "$FARMACIA_POPULAR_XLSX"
 ```
 
+For pickup, the online checkout can label an Extrafarma counter “Pague Menos”. Each individual or joint quote verifies the pickup point's branch code and active banner in the live store locator for the requested origin. The results count excluded other-banner points and unidentified points separately. If the locator fails, a confirmed delivery option can still be shown. A pickup quote confirms the requested number of packs can be collected. Physical shelf quantities require branch inventory.
+
 ### Optional inventory by physical branch
 
 The public locator supplies Pague Menos branch codes, distance from the requested origin, published hours and phone numbers where available. Its coverage is regional. Counts by physical branch need a separate authorized inventory source. No branch feed for either retailer has been verified. The integration can be tested privately with an operator-supplied full snapshot.
@@ -68,4 +70,4 @@ For baskets, the shared Drogasil optimizer considers every qualifying branch in 
 
 Use `--store nearest` com `compare` ou `plan` e uma localização para consultar a filial mais próxima entre as lojas com distância conhecida. A filial é escolhida no diretório antes de conferir a retirada. O resultado informa se o site ofereceu a quantidade pedida nessa filial. Quando só há dados do checkout, a quantidade total na prateleira fica desconhecida.
 
-The multi-item `plan` command shows the fewest pickup stops and the lowest estimated product total among verified itineraries. Each named stop has a checkout quote for the requested packs. A shared stop requires a joint quote for all its items. The output marks a limited comparison, an unknown price or distance, and keeps the branch inventory count unknown. Both standalone partner CLIs use this planner.
+The multi-item `plan` command shows the fewest pickup stops and the lowest estimated product total among verified itineraries. Each named stop has a checkout quote for the requested packs. A shared stop requires a joint quote for all its items. The output marks a limited comparison, an unknown price or distance, and keeps the branch inventory count unknown. Both standalone partner CLIs use this planner. Every eligible item is checked individually. Up to five eligible items also get every intermediate group checked. For larger lists the planner prioritizes items offered at the same counter and tries their complements, with at most 25 intermediate groups per chain. A counter becomes a shared stop only after checkout accepts the group. The checkout adapter accepts up to 20 distinct offer lines per order. The planner can assemble longer lists from verified stops.

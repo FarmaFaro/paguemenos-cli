@@ -11,7 +11,7 @@ import { checkoutOrigin, point } from './location.js';
 import { validGtin } from './vtex.js';
 
 const usage = {
-  plan: 'plan <medication or SKU> ... (--cep CEP | --lat LAT --lon LON) [--store nearest | --expand] [--quantity A=N] [--sku A=SKU] [--brand A=name] [--generic A] [--brand-only A | --include-generics A]',
+  plan: 'plan <medication or SKU> ... (--cep CEP | --lat LAT --lon LON) [--store nearest | --expand] [--quantity A=N] [--sku A=SKU[@seller]] [--brand A=name] [--generic A] [--brand-only A | --include-generics A]',
   search: 'search <text> [--page N --limit N]', suggest: 'suggest <prefix> [--limit N]',
   product: 'product <SKU> [<SKU> ...]', gtin: 'gtin <EAN>',
   info: 'info <name or SKU> [<name or SKU> ...] [--brazil]',
@@ -324,7 +324,8 @@ function printQuotes(rows) {
     Medicamento:row.name, Tipo:row.type??catalogType(row), Preço:row.currentPrice,
     'Origem do preço':row.priceScope, Atendimento:row.pickupAtStore ? ({
       offered:'Retirada oferecida nesta loja',not_offered:'Sem oferta de retirada nesta loja',
-      unconfirmed:'Retirada não confirmada',lookup_failed:'Falha na consulta'})[row.pickupAtStore] : row.localStatus,
+      unconfirmed:'Retirada não confirmada',lookup_failed:'Falha na consulta'})[row.pickupAtStore] :
+      row.fulfillmentReason === 'no_method_for_origin' ? 'Sem oferta de entrega ou retirada neste local' : row.localStatus,
     'Qtd. solicitada':row.requestedQuantity, 'Retirada ofertada':row.methods?.filter(m=>m.channel==='pickup-in-point').map(m=>{
       const estimate = describePickupEstimate(m);
       return [m.branch||m.pickupPointId,estimate && 'previsão de retirada: '+estimate].filter(Boolean).join(' · ');
