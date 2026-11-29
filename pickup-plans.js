@@ -223,9 +223,14 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
   };
   // For each chain check its locally resolvable part together as well as
   // separate visits. Bound additional outbound calls on long shopping lists.
-  if (available.length > 12 || (available.length > 2 && items.length > 4)) limited = true;
+  if (available.length > 4) limited = true;
   if (available.length > 1 && available.length < items.length) await check(available);
-  if (available.length >= 3 && items.length <= 4) {
+  // Four eligible lines have four different three-item pickup quotes. Only
+  // checkout can establish whether one branch accepts those items together.
+  if (available.length === 4) {
+    for (const omitted of available) await check(available.filter(i => i !== omitted));
+  }
+  if (available.length >= 3 && available.length <= 4) {
     for (let j=0; j<available.length; j++) {
       for (let k=j+1; k<available.length; k++) await check([available[j],available[k]]);
     }
