@@ -1,5 +1,5 @@
 import { matchesRetailBrandLine, medicationIntent, verifiedRow } from 'drogasil-cli/medication-catalog';
-import { catalogQuery, consistentPackCount, documentedSublingual, normalizeSublingual, presentationSearchTerms, requestsSublingual } from 'drogasil-cli/retailer-workflows';
+import { catalogQuery, consistentPackCount, matchesUnitPack, unitPackRequest, documentedSublingual, normalizeSublingual, presentationSearchTerms, requestsSublingual } from 'drogasil-cli/retailer-workflows';
 
 const fold = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const connectors = new Set(['a', 'de', 'da', 'do', 'em', 'com', 'e']);
@@ -15,13 +15,15 @@ function words(value) {
 export function prepareSearch(query) {
   // Searching VTEX for a detached "mg" also retrieves hundreds of unrelated
   // medicines. Fetch the name, then check the original presentation on each SKU.
-  const cleaned = catalogQuery(query);
+  const parsed = catalogQuery(query);
+  const units = unitPackRequest(parsed);
+  const cleaned = units?.terms ?? parsed;
   const term = requestsSublingual(cleaned) ? presentationSearchTerms(cleaned) || cleaned : cleaned;
   const text = term.split(/\s+(?=\d)/, 1)[0].replace(/,\s*$/, '').replace(/\s+d[ao]\s+/gi, ' ');
   const requested = words(cleaned);
   const strengths = requested.filter(isDose);
   function matches(row) {
-    if (!requested.length) return false;
+    if (!requested.length || (units && !matchesUnitPack(row, units.count))) return false;
     const title = words(row.name);
     const brand = words(row.brand);
     const facts = row.facts;
