@@ -11,7 +11,7 @@ import { checkoutOrigin, point } from './location.js';
 import { validGtin } from './vtex.js';
 
 const usage = {
-  plan: 'plan <medication or SKU> ... (--cep CEP | --lat LAT --lon LON) [--store nearest | --expand] [--quantity A=N] [--sku A=SKU] [--brand A=name] [--generic A] [--brand-only A | --include-generics A]',
+  plan: 'plan <medication or SKU> ... (--cep CEP | --lat LAT --lon LON) [--store nearest | --expand] [--quantity A=N] [--sku A=SKU[@seller]] [--brand A=name] [--generic A] [--brand-only A | --include-generics A]',
   search: 'search <text> [--page N --limit N]', suggest: 'suggest <prefix> [--limit N]',
   product: 'product <SKU> [<SKU> ...]', gtin: 'gtin <EAN>',
   info: 'info <name or SKU> [<name or SKU> ...] [--brazil]',
