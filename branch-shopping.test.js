@@ -42,6 +42,11 @@ test('compact rows, fixed-store zero, hidden joint stop and cheaper two-stop pla
   assert.ok(fixed.plans.every(p=>p.stops.every(b=>b.id==='1')));
   const repeat=await physicalShopping(retailer,source,[{query:'102'},{query:'102'}],[match([alt]),match([alt])],origin,{},config);
   assert.equal(repeat.status,'partial');assert.equal(repeat.plans[0].unfilled.length,1);
+  const thirdParty={...one,sellerId:'outro',seller:'Marketplace'};
+  const retained=await physicalShopping(retailer,source,[{query:one.name,sku:one.sku,sellerId:thirdParty.sellerId}],
+    [match([thirdParty])],origin,{},config);
+  assert.equal(retained.tables[0].rows.length,0);
+  assert.equal(retained.coverage.allZero,false);
 });
 
 test('no configured feed still identifies the fixed branch, preserves a catalog price and never invents counts',async()=>{

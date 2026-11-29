@@ -75,13 +75,15 @@ async function comparisonForItem(retailer, source, item) {
   const includeGenerics = Boolean(item.includeGenerics || item.genericOnly) && (!item.sku || Boolean(namedSelection));
   const comparison = await retailerComparison({retailer, query, includeGenerics},
     namedSelection ? selectedCatalog(source, item.sku) : source);
-  if (!namedSelection) return comparison;
+  if (!namedSelection && !item.sellerId) return comparison;
 
   // Keep the verified trade name, presentation and seller attached to the choice.
   const {candidates, products, ...summary} = comparison;
-  const selected = (products ?? candidates ?? []).filter(row => row.sku === item.sku);
+  const pack = (products ?? candidates ?? []).filter(row => row.sku === (item.sku ?? item.query));
+  const selected = item.sellerId ? pack.filter(row=>row.sellerId===item.sellerId) : pack;
   if (selected.length) return {...summary, status:candidates ? 'matches' : summary.status, products:selected};
-  const status = ['source_failed','partial'].includes(summary.status) ? summary.status : 'selected_presentation_unverified';
+  const missing = pack.length && item.sellerId ? 'selected_offer_unavailable' : 'selected_presentation_unverified';
+  const status = ['source_failed','partial'].includes(summary.status) ? summary.status : missing;
   return {...summary, status, products:[]};
 }
 
@@ -143,7 +145,10 @@ export async function quoteShoppingList(retailer, source, items, origin, resolve
     const verifiedChoices = rows.filter(row=>row.sku && row.sellerId).map(({sku,sellerId})=>({sku,sellerId}));
     tables.push({query:item.query,status:selection.status,choices:selection.candidates??rows,verifiedChoices,
       ...referenceDetails(selection)});
-    if (choices.size===1) lines.push({sku:rows[0].sku,quantity:item.quantity ?? 1});
+    if (choices.size===1) {
+      const sellers = new Set(rows.map(row=>row.sellerId));
+      lines.push({sku:rows[0].sku, quantity:item.quantity ?? 1, ...(sellers.size===1 && rows[0].sellerId && {sellerId:rows[0].sellerId})});
+    }
   }
   if(lines.length!==items.length) return withInventory({retailerId:retailer,status:'choose_products',tables});
   let checkout;
@@ -210,8 +215,11 @@ export function shoppingItems(words, flags) {
         item.quantity=Number(match[2]);
         if(!Number.isSafeInteger(item.quantity)||item.quantity<1) throw new TypeError('Invalid requested quantity');
       } else if(key==='sku') {
-        if(!/^\d+$/.test(match[2])) throw new TypeError('Expected a retailer SKU');
-        item.sku=match[2];
+        const offer=/^(\d+)(?:@([^\s@]{1,100}))?$/.exec(match[2]);
+        if(!offer) throw new TypeError('Expected a retailer SKU');
+        item.sku=offer[1];
+        if (offer[2]) item.sellerId=offer[2];
+        else delete item.sellerId;
       } else if(key==='brand') item.brand=match[2];
       else if(key==='generic') item.genericOnly=true;
       else {

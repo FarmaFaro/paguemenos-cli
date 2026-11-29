@@ -85,7 +85,7 @@ function lineTiming(product, firstMethod, first) {
 function pickupBlock(id, method, products, indices, items) {
   return [{retailerId:id, id:method.pickupPointId, branchId:directoryId(id,method), name:method.branch, address:method.address,
     distanceKm:method.distanceKm, pickups:products.map((p,j) => ({
-      item:indices[j], sku:p.sku, name:p.name, type:p.type, packs:items[indices[j]].quantity ?? 1,
+      item:indices[j], sku:p.sku, ...(p.sellerId && {sellerId:p.sellerId}), name:p.name, type:p.type, packs:items[indices[j]].quantity ?? 1,
       unitPriceBRL:p.currentPrice, reportedStock:null, evidence:'quoted_pickup', ...lineTiming(p,method,j===0),
     }))}];
 }
@@ -402,6 +402,7 @@ const reasonText = {
   pickup_not_offered:'o site não ofereceu retirada da quantidade pedida',
   joint_unconfirmed:'há uma opção individual, mas a combinação com as demais retiradas ficou sem confirmação',
   pickup_unknown:'retirada a confirmar',
+  selected_offer_unavailable:'a oferta escolhida deixou de aparecer para este vendedor',
 };
 
 export function describeUnfilled(line) {
@@ -419,6 +420,7 @@ function lineOutcome(result,report,i) {
   if (report.blocks.some(stops => stops.some(s => s.pickups.some(p => p.item === i)))) return 'joint_unconfirmed';
   if (catalog?.needsSelection || stock?.needsSelection || ['ambiguous','choose_manufacturer','choose_reference','presentation_options','conflicting_release'].includes(status)) return 'presentation_choice';
   if (status === 'catalog_lookup_failed' || status === 'source_failed') return 'catalog_failed';
+  if (status === 'selected_offer_unavailable') return status;
   if (['no_match','requested_brand_not_found','preference_unavailable','selected_presentation_unverified'].includes(status)) return 'catalog_miss';
   if (status === 'no_reference') return 'reference_missing';
   if (status === 'partial' && !catalog?.choices?.length) return 'catalog_failed';
