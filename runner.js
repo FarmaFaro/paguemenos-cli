@@ -5,7 +5,7 @@ import { confirmCliNames } from 'drogasil-cli/cli-name-confirmation';
 import { planShoppingList, shoppingItems } from './partner-plan.js';
 import {createInterface} from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { renderInfoResult, infoExitCode, renderPurchase, purchaseExitCode, purchaseCatalogNotice, acceptExpansion, retailerComparison, catalogInfo, catalogSnapshot, catalogType, requestsDrops, runSnapshotCommand } from 'drogasil-cli/retailer-workflows';
+import { renderInfoResult, infoExitCode, renderPurchase, purchaseExitCode, purchaseCatalogNotice, acceptExpansion, retailerComparison, catalogInfo, catalogSnapshot, catalogType, requestsDrops, runSnapshotCommand, tableLabel } from 'drogasil-cli/retailer-workflows';
 import { inventoryConfig, lookupBranchStock } from './branch-inventory.js';
 import { compareOffers } from './compare.js';
 import { checkoutOrigin, point } from './location.js';
@@ -108,6 +108,16 @@ export async function run(source, argv, bin, {choicesFor} = {}) {
   if (command==='plan') {
     const lookup = chosen => planShoppingList(bin,source,chosen,origin,v.store,v.expand);
     let result=await lookup(items);
+    if (result.pendingBrandItems && !v.json && process.stdin.isTTY && process.stdout.isTTY) {
+      const input = createInterface({input:process.stdin,output:process.stdout});
+      let preferences;
+      try {
+        preferences = await readGenericPreferences(items,result.pendingBrandItems,question => input.question(question));
+      } finally { input.close(); }
+      if (!preferences) { process.exitCode=3; return; }
+      items=preferences;
+      result=await lookup(items);
+    }
     if (v.json) console.log(JSON.stringify(result,null,2));
     else {
       printShoppingResult(result);
@@ -315,6 +325,26 @@ function printPurchase(result) {
   process.stdout.write(renderPurchase(result));
 }
 
+
+export async function readGenericPreferences(items, pending, ask) {
+  const labels = pending.map(row => row.label);
+  const choices = pending.map(row => row.label+' ('+row.name+')').join(', ');
+  let question = 'Quer que eu veja também os genéricos na mesma apresentação de '+choices+'? Eles podem custar menos. Responda sim, não ou as letras desejadas: ';
+  for (;;) {
+    const answer = (await ask(question)).trim().toUpperCase();
+    if (!answer) return null;
+    const declined = answer === 'NÃO' || answer === 'NAO';
+    const selected = answer === 'SIM' ? labels : answer.split(/[,\s]+/).filter(Boolean);
+    if (!declined && (!selected.length || selected.some(label => !labels.includes(label)))) {
+      question = 'Escolha entre '+labels.join(', ')+', ou responda sim ou não: ';
+      continue;
+    }
+    return items.map((item,index) => {
+      const label = tableLabel(index);
+      return labels.includes(label) ? {...item,includeGenerics:!declined && selected.includes(label)} : item;
+    });
+  }
+}
 
 export function retainChoices(items,tables,answer) {
   const selected = items.map(item => ({...item}));

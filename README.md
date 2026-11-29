@@ -1,6 +1,8 @@
 # Pague Menos CLI
 Independent read-only CLI for the Brazilian Pague Menos catalog. Requires Node 20 or newer.
 
+No terminal, `plan` pergunta de uma só vez para quais marcas você aceita genéricos. Responda `sim`, `não` ou com as letras desejadas. Por exemplo, `B` inclui genéricos só para o segundo item. O comando continua com a mesma cesta e a mesma localização. Em scripts, informe a preferência com `--include-generics B` ou `--brand-only A`.
+
 ```sh
 node cli.js search paracetamol --limit 10
 node cli.js suggest morfi --json

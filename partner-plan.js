@@ -89,12 +89,13 @@ async function comparisonForItem(retailer, source, item) {
 }
 
 export async function quoteShoppingList(retailer, source, items, origin, resolve = resolveMedication, options = {}) {
-  const pendingBrands = [];
-  for (const item of items) {
+  const pendingBrandItems = [];
+  for (const [index,item] of items.entries()) {
     if (item.excludedBySelection || item.sku || /^\d+$/.test(item.query) || item.includeGenerics !== undefined || item.genericOnly || item.brand) continue;
-    if ((await resolve(item.query)).kind === 'brand') pendingBrands.push(item.query);
+    if ((await resolve(item.query)).kind === 'brand') pendingBrandItems.push({label:tableLabel(index),name:item.query});
   }
-  if (pendingBrands.length) return {retailerId:retailer,status:'needs_generic_preference',pendingBrands};
+  if (pendingBrandItems.length) return {retailerId:retailer,status:'needs_generic_preference',
+    pendingBrands:pendingBrandItems.map(item=>item.name),pendingBrandItems};
   const config = inventoryConfig(retailer);
   const includeInventory = Boolean(config || options.store || options.expandSearch);
   const selections = [], lines = [], tables = [];
