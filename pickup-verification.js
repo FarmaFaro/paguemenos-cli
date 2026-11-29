@@ -5,6 +5,23 @@ export function pickupVerificationStatus(row) {
   return status === 'incomplete' && row.pickupAtStore === 'offered' ? 'verified' : status;
 }
 
+function placeName(value) {
+  return String(value ?? '').normalize('NFD').replace(/\p{M}/gu,'')
+    .toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+}
+
+// A matching branch code can still point to a different municipality.
+// Compare the published locality, allowing for accents and address formatting.
+export function pickupPlaceConflicts(address, city, state) {
+  if (!address) return false;
+  const checkoutState = placeName(address.state);
+  const directoryState = placeName(state);
+  if (/^[A-Z]{2}$/.test(checkoutState) && /^[A-Z]{2}$/.test(directoryState) && checkoutState !== directoryState) return true;
+  const checkoutCity = placeName(address.city);
+  const directoryCity = placeName(city);
+  return Boolean(checkoutCity && directoryCity && checkoutCity !== directoryCity);
+}
+
 // Bind pickup offers to the physical retail banner before returning a purchase option.
 export function withVerifiedPickup(catalog, banner, directory) {
   async function basket(lines, origin) {
@@ -18,7 +35,7 @@ export function withVerifiedPickup(catalog, banner, directory) {
       const methods = [];
       for (const method of quote.methods) {
         if (method.channel !== 'pickup-in-point') { methods.push(method); continue; }
-        const entry = roster?.identify(method);
+        const entry = method.pickupAddressConflict ? null : roster?.identify(method);
         if (!entry) unknown++;
         else if (entry.banner !== banner) other++;
         else methods.push({...method, directoryBranchId:entry.id, bannerSource:entry.source});

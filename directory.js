@@ -3,6 +3,7 @@ import { gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { checkoutOrigin } from './location.js';
 import { directoryId } from './fixed-store.js';
+import { pickupPlaceConflicts } from './pickup-verification.js';
 
 function number(value, min, max) {
   if (value == null || String(value).trim() === '') return null;
@@ -77,7 +78,7 @@ export async function pickupDirectory(origin, request = fetch) {
     identify(method) {
       const id = directoryId('paguemenos',method);
       const row = byId.get(id);
-      if (label(row?.status) !== 'ATIVA') return null;
+      if (label(row?.status) !== 'ATIVA' || pickupPlaceConflicts(method.address, row.cidade, row.uf)) return null;
       const banner = label(row?.bandeira);
       if (banner !== 'PAGUE MENOS' && banner !== 'EXTRAFARMA') return null;
       const namedCode = /\bloja\s+(\d+)\b/i.exec(method.branch ?? '');

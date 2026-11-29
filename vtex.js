@@ -1,5 +1,6 @@
 import { fulfillmentTiming } from './fulfillment-timing.js';
 import { checkoutOrigin } from './location.js';
+import { pickupPlaceConflicts } from './pickup-verification.js';
 const cents = value => Number.isSafeInteger(value) && value >= 0 ? value / 100 : null;
 const price = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 
@@ -152,6 +153,16 @@ export function createRetailer({ name, site, prepareSearch, compositionEvidence 
   return { name, site, search, product, byGtin, facts, factsByGtin, local, basket };
 }
 
+function pickupAddress(sla, point) {
+  const address = sla.pickupStoreInfo?.address;
+  const listed = sla.deliveryChannel === 'pickup-in-point' ? point?.address : null;
+  if (!address || !listed) return {address:address ?? listed ?? null};
+  if (pickupPlaceConflicts(address, listed.city, listed.state)) return {address,pickupAddressConflict:true};
+  return {address:{...address,
+    ...(!address.city && listed.city && {city:listed.city}),
+    ...(!address.state && listed.state && {state:listed.state})}};
+}
+
 function quoteLine(offer, quantity, data, points, verifiedScope) {
   const matchesOffer = row => String(row.id) === offer.sku && String(row.seller) === offer.sellerId;
   const index = data.items.findIndex(matchesOffer);
@@ -167,11 +178,11 @@ function quoteLine(offer, quantity, data, points, verifiedScope) {
   const methods = slas.map(s => ({ channel: s.deliveryChannel, service: s.id, feeBRL: cents(s.price),
     pickupPointId: s.pickupPointId || null, branch: s.pickupStoreInfo?.friendlyName || null,
     distanceKm: Number.isFinite(s.pickupDistance) && s.pickupDistance >= 0 ? s.pickupDistance : null,
-    address: s.pickupStoreInfo?.address || null, ...fulfillmentTiming(s, points.get(s.pickupPointId)) }));
+    ...pickupAddress(s, points.get(s.pickupPointId)), ...fulfillmentTiming(s, points.get(s.pickupPointId)) }));
   return { ...offer, priceScope: verified ? verifiedScope : 'anonymous_online',
     localStatus: verified ? 'available' : unavailable ? 'unavailable' : 'unverified',
     ...(noMethodForOrigin && {fulfillmentReason:'no_method_for_origin'}),
     ...(verified ? { currentPrice: cents(item.sellingPrice), listPrice: cents(item.listPrice) } : {}),
     requestedQuantity: quantity, methods: verified ? methods : [], observedAt: new Date().toISOString() };
 }
-export { withVerifiedPickup } from './pickup-verification.js';
+export { pickupPlaceConflicts, withVerifiedPickup } from './pickup-verification.js';

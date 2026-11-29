@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {pickupDirectory, stores} from './directory.js';
+import {createRetailer, withVerifiedPickup} from './vtex.js';
 
 const at = {latitude:-12,longitude:-44};
 const store = (cod_loja,bandeira,extra={}) => ({cod_loja,bandeira,status:'ATIVA',...extra});
@@ -73,4 +74,39 @@ test('individual and joint checkout expose only active Pague Menos pickup and re
   points=[];
   await retailer.local(offer,at);
   assert.equal(reads,5,'delivery alone does not require a branch check');
+});
+
+test('a reused branch code cannot move checkout pickup to another municipality',async()=>{
+  const offer={sku:'19',sellerId:'1',currentPrice:12,priceScope:'anonymous_online'};
+  const branch=store(42,'PAGUE MENOS',{cidade:'São Luís',uf:'MA'});
+  let checkoutAddress, pointAddress;
+  const request=async (url,options)=>{
+    if (url.pathname.includes('get-store-base-by-coordinates')) return Response.json({sortedStores:[branch]});
+    assert.ok(url.pathname.endsWith('/simulation'));
+    const {items}=JSON.parse(options.body);
+    const pickup={deliveryChannel:'pickup-in-point',pickupPointId:point('0042').pickupPointId,
+      pickupStoreInfo:{friendlyName:'Pague Menos (Loja 42)',address:checkoutAddress}};
+    return Response.json({items:items.map(i=>({...i,availability:'available',sellingPrice:900})),
+      pickupPoints:[{id:'unrelated',address:{city:'Outra cidade',state:'BA'}},{id:pickup.pickupPointId,address:pointAddress}],
+      logisticsInfo:items.map((i,itemIndex)=>({itemIndex,itemId:i.id,slas:[pickup]}))});
+  };
+  const catalog=createRetailer({name:'Pague Menos',site:'https://example.org'},request);
+  const retailer=withVerifiedPickup(catalog,'paguemenos',origin=>pickupDirectory(origin,request));
+  for (const [address,expected,listed] of [
+    [{city:'Imperatriz',state:'MA'},'unverified'], [{city:'São Luís',state:'PI'},'unverified'],
+    [{city:'SAO LUIS',state:'ma',postalCode:'65000-000'},'available'], [{},'available'],
+    [undefined,'unverified',{city:'Imperatriz',state:'MA'}],
+    [{state:'MA'},'unverified',{city:'Imperatriz'}],
+    [{city:'São Luís',state:'MA'},'unverified',{city:'Imperatriz',state:'MA'}],
+    [undefined,'available',{city:'São Luís',state:'MA'}],
+  ]) {
+    checkoutAddress=address;
+    pointAddress=listed;
+    const [a,b]=await retailer.basket([{offer,quantity:1},{offer:{...offer,sku:'20'},quantity:1}],at);
+    for (const q of [a,b,await retailer.local(offer,at)]) {
+      assert.equal(q.localStatus,expected);
+      assert.equal(q.pickupVerification.unknownPoints,expected==='available' ? 0 : 1);
+      assert.deepEqual(q.methods.map(m=>m.directoryBranchId),expected==='available' ? ['42'] : []);
+    }
+  }
 });
