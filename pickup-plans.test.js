@@ -364,3 +364,32 @@ test('standalone planner splits more distinct products than checkout accepts per
   assert.equal(r.pickupPlans.plans[0].totalBRL,42);
   assert.equal(largest,20);
 });
+
+test('numbered rows only include verified local offers and retain the seller behind each previous number', async () => {
+  const {numberedOffers} = await import('./pickup-plans.js');
+  const {retainChoices} = await import('./runner.js');
+  const items = [{query:'Marca',quantity:2},{query:'Segundo'}];
+  function product(sku,sellerId,currentPrice,methods,role) {
+    return {sku,sellerId,currentPrice,methods,role,name:'Caixa '+sku,localStatus:'available',requestedQuantity:2};
+  }
+  const produto = product('21','loja',18,[method('Centro')],'requested');
+  const similar = product('32','outro',7,[{...method('Sul'),distanceKm:3},method('Norte')],'generic');
+  const higher = product('35','outro',11,[method('Sul')],'generic');
+  const delivery = product('33','loja',1,[{channel:'delivery'}]);
+  const input = {retailerId:'paguemenos',planningScope:'one_pack_alternatives',products:[similar,delivery,produto,higher],
+    tables:[{choices:[similar,delivery,produto,higher]}]};
+  const rows = numberedOffers([input],[items[0]])[0].rows;
+  assert.deepEqual(rows.map(r => [r.option,r.sku,r.sellerId,r.store.name,r.reportedStock]),
+    [['A1','21','loja','Centro',null],['A2','32','outro','Norte',null],['A3','35','outro','Sul',null]]);
+  const other = {...rows[0],option:'B1'};
+  const answer = retainChoices(items,[{rows},{rows:[other]}],'A2, B1');
+  similar.currentPrice=22;
+  assert.equal(numberedOffers([input],[items[0]])[0].rows[1].sku,'35');
+  assert.equal(answer[0].sku,'32');
+  assert.equal(answer[0].sellerId,'outro');
+  assert.equal(answer[0].quantity,2);
+  assert.equal(answer[1].sku,'21');
+  assert.equal(items[0].sku,undefined);
+  assert.throws(()=>retainChoices(items,[{rows}],'A1, A2'),/inválida/);
+  assert.throws(()=>retainChoices(items,[{rows}],'A4'),/inválida/);
+});

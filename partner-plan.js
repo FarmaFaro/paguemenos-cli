@@ -1,11 +1,11 @@
 import { hasPickupOffer, physicalShopping, permitsStockExpansion, referenceDetails } from './branch-shopping.js';
 import { inventoryConfig } from './branch-inventory.js';
 import { maxCheckoutLines } from './vtex.js';
-import { crossRetailerPlans } from './pickup-plans.js';
+import { crossRetailerPlans, numberedOffers } from './pickup-plans.js';
 import { fixedStoreSource, quoteLocalOptions, quotePresentationOptions } from './compare.js';
 import { resolveMedication } from 'drogasil-cli';
 import { matchesRetailBrandLine } from 'drogasil-cli/medication-catalog';
-import { retailerComparison, retailerBasket } from 'drogasil-cli/retailer-workflows';
+import { retailerComparison, retailerBasket, tableLabel } from 'drogasil-cli/retailer-workflows';
 
 const words = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu,'')
   .toLowerCase().replace(/[^\p{L}0-9]+/gu,' ').trim();
@@ -91,7 +91,7 @@ async function comparisonForItem(retailer, source, item) {
 export async function quoteShoppingList(retailer, source, items, origin, resolve = resolveMedication, options = {}) {
   const pendingBrands = [];
   for (const item of items) {
-    if (item.sku || /^\d+$/.test(item.query) || item.includeGenerics !== undefined || item.genericOnly || item.brand) continue;
+    if (item.excludedBySelection || item.sku || /^\d+$/.test(item.query) || item.includeGenerics !== undefined || item.genericOnly || item.brand) continue;
     if ((await resolve(item.query)).kind === 'brand') pendingBrands.push(item.query);
   }
   if (pendingBrands.length) return {retailerId:retailer,status:'needs_generic_preference',pendingBrands};
@@ -99,12 +99,18 @@ export async function quoteShoppingList(retailer, source, items, origin, resolve
   const includeInventory = Boolean(config || options.store || options.expandSearch);
   const selections = [], lines = [], tables = [];
   async function withInventory(checkout) {
+    checkout.tables = checkout.tables.map((table,i) => ({...table,label:tableLabel(i)}));
     if (!includeInventory) return checkout;
     const physical = await physicalShopping(retailer, source, items, selections, origin,
       {...options, allowExpansion:permitsStockExpansion(checkout)}, config);
     return {...physical, checkout};
   }
   for (const item of items) {
+    if (item.excludedBySelection) {
+      selections.push({status:'selected_at_other_retailer',products:[]});
+      tables.push({query:item.query,status:'selected_at_other_retailer',choices:[]});
+      continue;
+    }
     let selection;
     try { selection = await comparisonForItem(retailer,source,item); }
     catch (error) {
@@ -190,7 +196,10 @@ export async function planShoppingList(retailer,provider,items,origin,store,expa
   let source = shoppingSource(provider);
   if (store) source = fixedStoreSource(retailer, source, origin, store);
   const result = await planWithSource(retailer,source,items,origin,{store,expandSearch});
-  return store ? source.withStoreEvidence(result) : result;
+  const withStores = store ? await source.withStoreEvidence(result) : result;
+  if (!withStores.tables) return withStores;
+  const optionTables = withStores.pickupPlans?.optionTables ?? numberedOffers([{...withStores,retailerId:retailer}],items);
+  return {...withStores,optionTables};
 }
 
 async function planWithSource(retailer,source,items,origin,options) {

@@ -1,6 +1,7 @@
 import {maxCheckoutLines} from './vtex.js';
 import {directoryId} from './fixed-store.js';
 import {routeFinder} from 'drogasil-cli';
+import {tableLabel} from 'drogasil-cli/retailer-workflows';
 
 // Each block is an independently verified visit or a retailer's joint plan.
 // Two separately quoted orders at the same branch cannot prove joint fulfillment.
@@ -87,7 +88,8 @@ function pickupBlock(id, method, products, indices, items) {
   return [{retailerId:id, id:method.pickupPointId, branchId:directoryId(id,method), name:method.branch, address:method.address,
     distanceKm:method.distanceKm, pickups:products.map((p,j) => ({
       item:indices[j], sku:p.sku, ...(p.sellerId && {sellerId:p.sellerId}), name:p.name, type:p.type, packs:items[indices[j]].quantity ?? 1,
-      unitPriceBRL:p.currentPrice, reportedStock:null, evidence:'quoted_pickup', ...lineTiming(p,method,j===0),
+      unitPriceBRL:p.currentPrice, reportedStock:null, evidence:'quoted_pickup',
+      ...(p.pickupVerification && p.pickupVerification.status !== 'verified' && {pickupCoverageIncomplete:true}), ...lineTiming(p,method,j===0),
     }))}];
 }
 
@@ -106,6 +108,50 @@ function partnerBlocks(result, id, indices, items) {
   const common = new Set((result.commonPickupPoints ?? []).map(p => p.id));
   return pickupMethods(products[0]).filter(m => indices.length === 1 || common.has(m.pickupPointId))
     .map(m => pickupBlock(id,m,products,indices,items));
+}
+
+// Use the same verified visits as the planner. A catalog hit or a delivery
+// quote cannot establish a selectable local pickup option.
+export function numberedOffers(results, items, reports) {
+  const offers = items.map(() => new Map());
+  for (const [index,result] of results.entries()) {
+    const {retailerId} = result;
+    const checkout = result.checkout ?? result;
+    const inventory = result.purchase ?? result;
+    const requested = items.map((_,i) => new Set([
+      ...(inventory.tables?.[i]?.requestedBrandSkus ?? []),
+      ...(checkout.tables?.[i]?.choices ?? []).filter(p => p.role === 'requested').map(p => p.sku),
+    ].map(String)));
+    const blocks = reports?.[index].blocks ?? [
+      ...stockBlocks({...inventory,retailerId},items),
+      ...partnerBlocks(checkout,retailerId,items.map((_,i) => i),items),
+    ];
+    for (const stops of blocks) for (const stop of stops) for (const pick of stop.pickups) {
+      const group = offers[pick.item];
+      if (!group || !pick.sku || stop.id == null) continue;
+      const sku = String(pick.sku);
+      const key = JSON.stringify([retailerId,sku,pick.sellerId ?? null]);
+      const prior = group.get(key);
+      const distanceKm = Number.isFinite(stop.distanceKm) ? stop.distanceKm : null;
+      if (prior && (prior.store.distanceKm ?? Infinity) <= (distanceKm ?? Infinity)) {
+        if (pick.pickupCoverageIncomplete || (distanceKm === null && String(prior.store.id) !== String(stop.id))) prior.closestConfirmed = false;
+        continue;
+      }
+      const store = {id:stop.id,name:stop.name,address:stop.address,distanceKm};
+      group.set(key, {retailerId,sku,...(pick.sellerId && {sellerId:pick.sellerId}),name:pick.name,
+        type:pick.type,requestedBrand:requested[pick.item].has(sku),unitPriceBRL:pick.unitPriceBRL ?? null,
+        packs:pick.packs,reportedStock:pick.reportedStock ?? null,evidence:pick.evidence,store,
+        closestConfirmed:!pick.pickupCoverageIncomplete && distanceKm !== null && (!prior || prior.closestConfirmed)});
+    }
+  }
+  return offers.map((group,i) => {
+    const label = tableLabel(i);
+    const rows = [...group.values()].sort((a,b) => Number(b.requestedBrand) - Number(a.requestedBrand) ||
+      (a.unitPriceBRL ?? Infinity) - (b.unitPriceBRL ?? Infinity) ||
+      finiteDistance(a.store) - finiteDistance(b.store) || a.retailerId.localeCompare(b.retailerId) ||
+      a.sku.localeCompare(b.sku) || String(a.sellerId ?? '').localeCompare(String(b.sellerId ?? '')));
+    return {label, query:items[i].query, rows:rows.map((row,j) => ({option:label+(j+1),...row}))};
+  });
 }
 
 // A completed quote can contain a failed line alongside a usable pickup.
@@ -446,6 +492,7 @@ export async function crossRetailerPlans(results, items, quoteSubset) {
 }
 
 const reasonText = {
+  selected_at_other_retailer:'a pessoa escolheu este item em outra rede',
   catalog_miss:'apresentação não encontrada no catálogo consultado',
   reference_missing:'sem referência para identificar essa apresentação',
   presentation_choice:'é preciso escolher a apresentação ou o fabricante',
@@ -475,7 +522,7 @@ function lineOutcome(result,report,i) {
   if (report.blocks.some(stops => stops.some(s => s.pickups.some(p => p.item === i)))) return 'joint_unconfirmed';
   if (catalog?.needsSelection || stock?.needsSelection || ['ambiguous','choose_manufacturer','choose_reference','presentation_options','conflicting_release'].includes(status)) return 'presentation_choice';
   if (status === 'catalog_lookup_failed' || status === 'source_failed') return 'catalog_failed';
-  if (status === 'selected_offer_unavailable') return status;
+  if (status === 'selected_offer_unavailable' || status === 'selected_at_other_retailer') return status;
   if (['no_match','requested_brand_not_found','preference_unavailable','selected_presentation_unverified'].includes(status)) return 'catalog_miss';
   if (status === 'no_reference') return 'reference_missing';
   if (status === 'partial' && !catalog?.choices?.length) return 'catalog_failed';
@@ -514,6 +561,7 @@ function summarizePlans(reports,results,items,solution) {
     extraKm:cheapest.roundTripKm == null || fewest.roundTripKm == null ? null : cheapest.roundTripKm-fewest.roundTripKm,
   } : null;
   return {status:fewest && !partial ? 'complete' : 'no_complete_plan_verified',
+    optionTables:numberedOffers(results,items,reports),
     scope:'verified_pickup_and_branch_plans',distanceBasis:'straight_line_round_trip',feesIncluded:false,
     plans:partial ? [] : plans, comparison:partial ? null : comparison,
     ...(partial && {partialBasket:{filledCount:covered,requestedCount:items.length,plans,comparison,
