@@ -5,6 +5,21 @@ import {crossRetailerPlans, describePlanDifference, describePickupStop} from './
 
 const method = id=>({channel:'pickup-in-point',pickupPointId:id,branch:id,distanceKm:1});
 
+test('a complete quote for the chosen branch survives an unidentified pickup point elsewhere', async () => {
+  for (const fixed of [true,false]) {
+    const product={sku:'20',name:'Produto',localStatus:'available',requestedQuantity:1,currentPrice:5,
+      methods:[method('paguemenos00001_xyz')], pickupVerification:{status:'incomplete',unknownPoints:1},
+      ...(fixed && {pickupAtStore:'offered'})};
+    const result={retailerId:'paguemenos',planningScope:'one_pack_alternatives',products:[product]};
+    const basket=await crossRetailerPlans([result],[{query:'Produto'}],assert.fail);
+    const pick=basket.plans[0].stops[0].pickups[0];
+    assert.equal(pick.evidence,'quoted_pickup');
+    assert.equal(pick.reportedStock,null);
+    assert.equal(Boolean(pick.pickupCoverageIncomplete),!fixed);
+    if (fixed) assert.deepEqual(basket.lookupFailures,[]);
+  }
+});
+
 test('adding a chain preserves a confirmed basket and permits a split when a partner has physical stock', async () => {
   const items = [{query:'Primeiro'},{query:'Segundo'}];
   const quote = {sku:'20',name:'Segundo',localStatus:'available',requestedQuantity:1,currentPrice:5,
@@ -87,6 +102,37 @@ test('shopper tradeoff distinguishes longer, shorter, equal and unknown round tr
   assert.match(describe(-0.24, 2), /2 paradas a mais.*240 m a menos/);
   assert.match(describe(0, 0), /mesmo número de paradas.*mesma distância/);
   assert.match(describe(null), /diferença de distância a confirmar/);
+});
+
+test('four eligible items keep a verified three-item pickup in both purchase objectives', async () => {
+  const items = ['Primeiro','Segundo','Terceiro','Quarto','Fora do catálogo'].map(query => ({query}));
+  for (const extraLine of [false, true]) {
+    const lines = extraLine ? items : items.slice(0, 4);
+    const retailer = {retailerId:'paguemenos', tables:lines.map((_,i) =>
+      i < 4 ? {status:'matches', choices:[{}]} : {status:'no_match'})};
+    // The second item has a separate pickup. The other three are cheaper
+    // individually, but checkout also offers all three at a single branch.
+    const calls = [];
+    const r = await crossRetailerPlans([retailer], lines, async (_, indices) => {
+      const key = indices.join(',');
+      calls.push(key);
+      const joint = key === '0,2,3';
+      if (!joint && indices.length !== 1) return {items:[]};
+      const branch = joint ? 'Centro' : 'Individual-' + indices[0];
+      return {
+        items:indices.map(i => ({sku:String(i), name:items[i].query, localStatus:'available',
+          requestedQuantity:1, currentPrice:joint ? 3 : 2, methods:[method(branch)]})),
+        commonPickupPoints:[{id:branch}],
+      };
+    });
+    const basket = extraLine ? r.partialBasket : r;
+    assert.deepEqual(basket.plans.map(p => [p.objective,p.stopCount,p.totalBRL]),
+      [['fewest_stores',2,11],['lowest_price',4,8]]);
+    assert.deepEqual(basket.plans[0].stops.find(s=>s.id==='Centro').pickups.map(p=>p.item),[0,2,3]);
+    assert.equal(new Set(calls).size,calls.length);
+    assert.equal(r.searchLimited,false);
+    if (extraLine) assert.deepEqual(basket.plans[0].unfilled.map(row=>row.item),[4]);
+  }
 });
 
 test('pickup stop keeps a branch name and its address without duplicating a street in the name', () => {
@@ -253,9 +299,13 @@ test('adding a dense retailer preserves a cheaper two-chain itinerary under the 
   const [original] = before.plans;
   assert.deepEqual([original.stopCount, original.totalBRL], [2,8]);
 
+  // Distinct pack choices at one branch keep the stop-count tie alive until the budget is reached.
   const extra = {retailerId:'drogasil', branchChoices:items.map(({query},i) =>
-    Array.from({length:28},(_,j) => ({sku:'item'+i, name:query, packs:1, unitPriceBRL:10,
-      store:{id:'filial'+j, name:'Filial '+j, quantity:1, distanceKm:1+j/10}})))};
+    Array.from({length:28},(_,j) => {
+      const branch = Math.max(0,j-16);
+      return {sku:'item'+i+'-'+j, name:query, packs:1, unitPriceBRL:10,
+        store:{id:'filial'+branch, name:'Filial '+branch, quantity:1, distanceKm:1+branch/10}};
+    }))};
   const combined = await crossRetailerPlans([extra,...partners],items,quote);
   assert.ok(combined.searchLimited);
   assert.deepEqual(combined.plans.map(p => [p.objective,p.stopCount,p.totalBRL]),
@@ -268,4 +318,153 @@ test('adding a dense retailer preserves a cheaper two-chain itinerary under the 
   assert.deepEqual(partial.plans,[]);
   assert.deepEqual(partial.partialBasket.plans.map(p => [p.stopCount,p.totalBRL,p.unfilled.map(i=>i.item)]),
     [[1,40,[4]],[2,8,[4]]]);
+});
+
+test('five eligible items can require two complementary joint-only pickup quotes', async () => {
+  const lines = ['A','B','C','D','E'].map(query => ({query}));
+  const result = {retailerId:'paguemenos',tables:lines.map(() => ({status:'matches',choices:[{}]}))};
+  const calls = [];
+  const response = await crossRetailerPlans([result], lines, async (_,indices) => {
+    const key = indices.join(',');
+    calls.push(key);
+    const joint = {'0,2,4':'Praça', '1,3':'Centro'}[key];
+    if (!joint && indices.length > 1) return {items:[]};
+    const id = joint ?? 'Individual ' + key;
+    return {items:indices.map(i => ({sku:String(i),name:lines[i].query,requestedQuantity:1,
+      currentPrice:joint ? 3 : 2,localStatus:'available',methods:[method(id)]})),commonPickupPoints:[{id}]};
+  });
+  assert.deepEqual(response.plans.map(p=>[p.stopCount,p.totalBRL]), [[2,15],[5,10]]);
+  assert.deepEqual(response.plans[0].stops.map(s=>s.pickups.map(p=>p.item)).sort(), [[0,2,4],[1,3]]);
+  assert.equal(calls.length,30);
+  assert.equal(new Set(calls).size,30);
+  assert.equal(response.searchLimited,false);
+});
+
+test('long baskets check every individual item and re-quote shared pickup options before using them', async () => {
+  const lines = Array.from({length:14},(_,i)=>({query:'Item '+i}));
+  const result = {retailerId:'drogariasaopaulo',tables:lines.map(() => ({status:'matches',choices:[{}]}))};
+  const even = lines.flatMap((_,i)=>i%2===0?[i]:[]).join(',');
+  const odd = lines.flatMap((_,i)=>i%2===1?[i]:[]).join(',');
+  const calls = [];
+  const response = await crossRetailerPlans([result],lines,async (_,indices) => {
+    const key = indices.join(',');
+    calls.push(key);
+    const id = indices[0]%2 === 0 ? 'Praça' : 'Centro';
+    if (key!==even && key!==odd && indices.length>1) return {items:[]};
+    return {items:indices.map(i=>({sku:String(i),name:lines[i].query,requestedQuantity:1,
+      currentPrice:3,localStatus:'available',methods:[method(id)]})),commonPickupPoints:[{id}]};
+  });
+  assert.equal(response.plans[0]?.stopCount,2);
+  assert.equal(response.plans[0]?.totalBRL,42);
+  assert.ok(calls.includes(even) && calls.includes(odd));
+  assert.ok(lines.every((_,i)=>calls.includes(String(i))));
+  assert.equal(calls.length,14+25);
+  assert.equal(response.searchLimited,true);
+});
+
+test('standalone planner splits more distinct products than checkout accepts per order', async () => {
+  const {planShoppingList} = await import('./partner-plan.js');
+  const lines = Array.from({length:21},(_,i)=>({query:String(i+100),includeGenerics:false}));
+  let largest = 0;
+  const source = {
+    product:async sku=>[{sku,sellerId:'1',name:'Produto '+sku,currentPrice:2}],
+    basket:async lines=>{
+      largest=Math.max(largest,lines.length);
+      assert.ok(lines.length<=20);
+      return lines.map(({offer,quantity})=>({...offer,requestedQuantity:quantity,localStatus:'available',
+        methods:[method(Number(offer.sku)%2 ? 'Praça' : 'Centro')]}));
+    },
+  };
+  const r=await planShoppingList('paguemenos',source,lines,{latitude:-12,longitude:-44});
+  assert.equal(r.status,'checkout_group_limit');
+  assert.equal(r.pickupPlans.status,'complete');
+  assert.equal(r.pickupPlans.searchLimited,true);
+  assert.equal(r.pickupPlans.plans[0].stopCount,2);
+  assert.equal(r.pickupPlans.plans[0].totalBRL,42);
+  assert.equal(largest,20);
+});
+
+test('numbered rows only include verified local offers and retain the seller behind each previous number', async () => {
+  const {numberedOffers} = await import('./pickup-plans.js');
+  const {retainChoices} = await import('./runner.js');
+  const items = [{query:'Marca',quantity:2},{query:'Segundo'}];
+  function product(sku,sellerId,currentPrice,methods,role) {
+    return {sku,sellerId,currentPrice,methods,role,name:'Caixa '+sku,localStatus:'available',requestedQuantity:2};
+  }
+  const produto = product('21','loja',18,[method('Centro')],'requested');
+  const similar = product('32','outro',7,[{...method('Sul'),distanceKm:3},method('Norte')],'generic');
+  const higher = product('35','outro',11,[method('Sul')],'generic');
+  const delivery = product('33','loja',1,[{channel:'delivery'}]);
+  const input = {retailerId:'paguemenos',planningScope:'one_pack_alternatives',products:[similar,delivery,produto,higher],
+    tables:[{choices:[similar,delivery,produto,higher]}]};
+  const rows = numberedOffers([input],[items[0]])[0].rows;
+  assert.deepEqual(rows.map(r => [r.option,r.sku,r.sellerId,r.store.name,r.reportedStock]),
+    [['A1','21','loja','Centro',null],['A2','32','outro','Norte',null],['A3','35','outro','Sul',null]]);
+  const other = {...rows[0],option:'B1'};
+  const answer = retainChoices(items,[{rows},{rows:[other]}],'A2, B1');
+  similar.currentPrice=22;
+  assert.equal(numberedOffers([input],[items[0]])[0].rows[1].sku,'35');
+  assert.equal(answer[0].sku,'32');
+  assert.equal(answer[0].sellerId,'outro');
+  assert.equal(answer[0].quantity,2);
+  assert.equal(answer[1].sku,'21');
+  assert.equal(items[0].sku,undefined);
+  assert.throws(()=>retainChoices(items,[{rows}],'A1, A2'),/inválida/);
+  assert.throws(()=>retainChoices(items,[{rows}],'A4'),/inválida/);
+});
+
+test('a five-item basket compares a dense stock directory with a discounted joint pickup', async () => {
+  const stores = Array.from({length:16}, (_,i) => ({
+    id:'filial-' + i, quantity:3, distanceKm:(i+1)/10,
+    coordinates:{longitude:-44, latitude:-13+(i+1)/1000},
+  }));
+  const items = Array.from({length:5}, (_,i) => ({query:'Produto ' + i}));
+  const stock = {retailerId:'drogasil', branchChoices:items.map(({query}, i) =>
+    stores.map(store => ({sku:String(i),name:query,packs:1,unitPriceBRL:10,store})))};
+  for (const retailerId of ['paguemenos','drogariasaopaulo']) {
+    const chain = {retailerId, tables:items.map((_, i) => i >= 2 ?
+      {status:'no_match', choices:[]} : {status:'matches', choices:[{}]})};
+    const point = {...method('central'),address:{geoCoordinates:[-44,-13]}};
+    const quote = async (id, indices) => {
+      assert.equal(id, retailerId);
+      return {items:indices.map(i => ({sku:String(i),name:items[i].query,requestedQuantity:1,
+        localStatus:'available',currentPrice:indices.length===2 ? 4 : 11,methods:[point]})),
+        commonPickupPoints:[{id:point.pickupPointId}]};
+    };
+    const result = await crossRetailerPlans([stock,chain],items,quote);
+    assert.deepEqual(result.plans.map(p => [p.objective,p.stopCount,p.totalBRL]), [
+      ['fewest_stores',1,50],['lowest_price',2,38],
+    ]);
+    assert.equal(result.plans[0].stops[0].id, stores[0].id);
+    assert.deepEqual(result.plans[1].stops.find(s => s.retailerId === retailerId).pickups.map(p => p.item), [0,1]);
+    assert.equal(result.comparison.savingsBRL,12);
+    assert.equal(result.searchLimited,false);
+  }
+});
+
+test('a cheaper third-chain pickup survives dense two-chain options for the same five packs', async () => {
+  const items = Array.from({length:5},(_,i)=>({query:'Produto '+i}));
+  const stores = Array.from({length:30},(_,i)=>({
+    id:'branch-'+i,name:'Loja '+i,quantity:1,distanceKm:(i+1)/10,
+  }));
+  const stock = {retailerId:'drogasil',branchChoices:items.map(({query},i)=>i >= 3 ? [] :
+    stores.map(store=>({sku:String(i),name:query,packs:1,unitPriceBRL:10,store})))};
+  const points = Array.from({length:8},(_,i)=>method('retirada-'+i));
+  const available = {status:'matches',choices:[{}]};
+  const pm = {retailerId:'paguemenos',tables:items.map(()=>available)};
+  const dsp = {retailerId:'drogariasaopaulo',tables:items.map((_,i)=>i===0 ? available : {status:'no_match'})};
+  function quote(id,indices) {
+    return {items:indices.map(i=>({name:items[i].query,sku:String(i),requestedQuantity:1,
+      currentPrice:id==='drogariasaopaulo' ? 9.8 : i<3 ? 12 : 5,
+      localStatus:'available',methods:points})),commonPickupPoints:points.map(p=>({id:p.pickupPointId}))};
+  }
+  Object.assign(pm,quote(pm.retailerId,[0,1,2,3,4]));
+  for (const sources of [[stock,pm,dsp],[dsp,pm,stock]]) {
+    const report = await crossRetailerPlans(sources,items,quote);
+    assert.deepEqual(report.plans.map(p=>[p.stopCount,p.totalBRL]),[[1,46],[3,39.8]]);
+    assert.equal(report.searchLimited,false);
+    assert.equal(report.comparison.savingsBRL,6.2);
+    const picks = report.plans[1].stops.flatMap(s=>s.pickups.map(p=>[p.item,s.retailerId]));
+    assert.deepEqual(picks.sort((a,b)=>a[0]-b[0]).map(p=>p[1]),['drogariasaopaulo','drogasil','drogasil','paguemenos','paguemenos']);
+  }
 });

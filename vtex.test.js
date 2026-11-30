@@ -77,6 +77,39 @@ test('stockout zero-price placeholders do not become free offers', async () => {
   assert.equal(row.inStock,false); assert.equal(row.currentPrice,null); assert.equal(row.listPrice,null);
 });
 
+test('checkout can explicitly decline service at the origin for one basket line', async () => {
+  const unavailable = {id:'12',seller:'1',quantity:1,availability:'cannotBeDelivered',sellingPrice:0};
+  const available = {id:'13',seller:'1',quantity:1,availability:'available',sellingPrice:1450};
+  const empty = {itemIndex:0,itemId:'12',slas:[]};
+  const pickup = {deliveryChannel:'pickup-in-point',pickupPointId:'loja-2'};
+  const payload = {items:[unavailable,available],logisticsInfo:[empty,{itemIndex:1,itemId:'13',slas:[pickup]}]};
+  const api = createRetailer({name:'Example',site:'https://example.org'},async () => Response.json(payload));
+  const lines = ['12','13'].map(sku=>({offer:{sku,sellerId:'1',currentPrice:18},quantity:1}));
+  const origin = {latitude:-13,longitude:-44};
+  const [first,second] = await api.basket(lines,origin);
+  assert.equal(first.localStatus,'unavailable');
+  assert.equal(first.fulfillmentReason,'no_method_for_origin');
+  assert.deepEqual([first.priceScope,first.currentPrice,first.methods],['anonymous_online',18,[]]);
+  assert.equal(second.localStatus,'available');
+  assert.equal(second.methods[0].pickupPointId,'loja-2');
+  for (const [items,logisticsInfo] of [
+    [[{...unavailable,seller:'2'}],[empty]],
+    [[{...unavailable,quantity:0}],[empty]],
+    [[unavailable,unavailable],[empty]],
+    [[unavailable],[]],
+    [[unavailable],[{...empty,itemId:'13'}]],
+    [[unavailable],[{...empty,slas:null}]],
+    [[unavailable],[{...empty,slas:[pickup]}]],
+    [[unavailable],[empty,{...empty,slas:[pickup]}]],
+    [[{...unavailable,availability:'available'}],[empty]],
+  ]) {
+    Object.assign(payload,{items,logisticsInfo});
+    const quote = await api.local(lines[0].offer,origin);
+    assert.equal(quote.localStatus,'unverified');
+    assert.equal(quote.fulfillmentReason,undefined);
+  }
+});
+
 test('a single fulfillment simulation aggregates repeat SKUs and uses only matching seller lines and SLAs', async () => {
   const calls=[];
   const provider=createRetailer({name:'Example',site:'https://example.invalid'},async (_url,init)=>{
