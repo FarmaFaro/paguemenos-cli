@@ -44,6 +44,16 @@ node scripts/collect-directory.mjs data/stores.json.gz
 python3 scripts/check-registered-cities.py data/stores.json.gz "$FARMACIA_POPULAR_XLSX"
 ```
 
+For an independent check using the national health establishment register (CNES), download the [Ministry of Health establishment CSV archive](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_csv.zip) and the [IBGE municipality list in JSON](https://servicodados.ibge.gov.br/api/v1/localidades/municipios?orderBy=nome). Pass both local files to the audit.
+
+```sh
+python3 scripts/check-registered-cities.py data/stores.json.gz "$CNES_CSV_ZIP" --ibge-municipalities "$IBGE_MUNICIPALITIES_JSON"
+```
+
+The November 28, 2026 CNES file identified 1,204 distinct corporate establishments with the Pague Menos name, pharmacy type and an empty deactivation reason. Of their 356 municipality names, 346 matched the directory in the same state. Across the two sources, 270 establishments had a unique exact match on normalized municipality, street and building number.
+
+For a missing municipality name, the audit also checks the street, building number and state, allowing up to 100 metres between the published coordinates. In Assú/RN, two addresses matched branches listed as Açu, both within 14 metres. Checks at the public branch coordinates in the remaining nine municipalities returned no active branches in four cases and a nearest branch in another municipality in five. This measures which stores the locator lists. Pickup and stock still need a current observation from the retailer.
+
 ### Optional inventory by physical branch
 
 The public locator supplies Pague Menos branch codes, distance from the requested origin, published hours and phone numbers where available. Its coverage is regional. Counts by physical branch need a separate authorized inventory source. No branch feed for either retailer has been verified. The integration can be tested privately with an operator-supplied full snapshot.
