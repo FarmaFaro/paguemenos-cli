@@ -85,11 +85,14 @@ test('a fixed branch can offer pickup while its physical quantity remains unknow
   let directoryReads = 0;
   const source = {
     stores: async () => { directoryReads++; return [{id:'4',storeName:'Loja A',distanceKm:0.3}]; },
-    local: async () => ({...localQuote([pickup('paguemenos00004_abcd')]), requestedQuantity:1}),
+    local: async () => ({...localQuote([pickup('paguemenos00004_abcd')]), requestedQuantity:1,
+      pickupVerification:{status:'incomplete',unknownPoints:1}}),
   };
   const result = await compareOffers({query:'10', retailer:'paguemenos', store:'nearest', coordinates:origin},
     source, async () => ({status:'matches',products:[offer]}));
   assert.equal(directoryReads,1);
+  assert.equal(result.status,'matches');
+  assert.equal(result.products[0].pickupVerification.unknownPoints,1);
   assert.equal(result.products[0].pickupAtStore,'offered');
   assert.equal(result.products[0].closestStore.id,'4');
   assert.equal(result.products[0].branchQuantity,null);

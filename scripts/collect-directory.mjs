@@ -98,8 +98,8 @@ export async function collectDirectory(seats, read, wait = () => delay(550)) {
     const rows = response.status === 204 ? [] : await response.json();
     if (!response.ok || !Array.isArray(rows)) throw Error('Invalid store locator window for '+center.id);
     if (!rows.length) emptyWindows++;
-    const activeRows = rows.filter(row => String(row.status ?? '').trim().toUpperCase() === 'ATIVA');
-    for (const branch of directoryBranches(activeRows)) {
+    for (const branch of directoryBranches(rows)) {
+      if (branch.status !== 'ATIVA') continue;
       const address = branch.address;
       if (!/^[A-Z]{2}$/.test(address.state ?? '') || !branch.storeName)
         throw Error('Missing store identity for '+branch.id);

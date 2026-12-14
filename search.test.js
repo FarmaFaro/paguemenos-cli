@@ -14,6 +14,17 @@ test('sublingual suggestions retrieve the brand and verify the individual pack',
   assert.equal(matches({...row,name:row.name+' sublinguais'}),true);
   assert.equal(matches({...row,name:'Rivotril 2 mg 30 comprimidos sublinguais'}),false);
 });
+test('a box with a bare unit count uses package evidence and keeps the route', () => {
+  const {text,matches} = prepareSearch('Marca sublingual 0,25 mg, caixa com 30');
+  assert.equal(text,'Marca');
+  const row = {name:'Marca 0,25 mg 30 comprimidos sublinguais',facts:{}};
+  assert.ok(matches(row));
+  assert.equal(matches({...row,name:'Marca 0,25 mg 30 comprimidos orais'}),false);
+  assert.equal(matches({...row,name:'Marca 0,25 mg sublingual 30 ml'}),false);
+  assert.equal(matches({...row,facts:{Quantidade:'60'}}),false);
+  assert.equal(matches({...row,itemName:'Marca 0,25 mg 10 comprimidos'}),false);
+});
+
 function product(id, name, ingredient) {
   return {
     allSpecifications: ['NomeSubstanciaPrincipioAtivo'], NomeSubstanciaPrincipioAtivo: [ingredient],

@@ -1,7 +1,10 @@
 import { fulfillmentTiming } from './fulfillment-timing.js';
 import { checkoutOrigin } from './location.js';
+import { pickupPlaceConflicts } from './pickup-verification.js';
 const cents = value => Number.isSafeInteger(value) && value >= 0 ? value / 100 : null;
 const price = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+
+export const maxCheckoutLines = 20;
 
 export function validGtin(code) {
   if (!/^(?:\d{8}|\d{12,14})$/.test(code) || /^0+$/.test(code)) return false;
@@ -116,7 +119,7 @@ export function createRetailer({ name, site, prepareSearch, compositionEvidence 
   }
   async function basket(lines, origin) {
     const location = checkoutOrigin(origin);
-    if (!Array.isArray(lines) || !lines.length || lines.length > 20) {
+    if (!Array.isArray(lines) || !lines.length || lines.length > maxCheckoutLines) {
       throw new TypeError('Invalid CEP or basket');
     }
     const distinct = new Map();
@@ -150,18 +153,36 @@ export function createRetailer({ name, site, prepareSearch, compositionEvidence 
   return { name, site, search, product, byGtin, facts, factsByGtin, local, basket };
 }
 
+function pickupAddress(sla, point) {
+  const address = sla.pickupStoreInfo?.address;
+  const listed = sla.deliveryChannel === 'pickup-in-point' ? point?.address : null;
+  if (!address || !listed) return {address:address ?? listed ?? null};
+  if (pickupPlaceConflicts(address, listed.city, listed.state)) return {address,pickupAddressConflict:true};
+  return {address:{...address,
+    ...(!address.city && listed.city && {city:listed.city}),
+    ...(!address.state && listed.state && {state:listed.state})}};
+}
+
 function quoteLine(offer, quantity, data, points, verifiedScope) {
-  const index = data.items.findIndex(i => String(i.id) === offer.sku && String(i.seller) === offer.sellerId);
+  const matchesOffer = row => String(row.id) === offer.sku && String(row.seller) === offer.sellerId;
+  const index = data.items.findIndex(matchesOffer);
   const item = data.items[index];
-  const logistics = data.logisticsInfo.find(l => l.itemIndex === index && (l.itemId == null || String(l.itemId) === offer.sku));
+  const lineLogistics = data.logisticsInfo.filter(line => line.itemIndex === index);
+  const logistics = lineLogistics.find(line => line.itemId == null || String(line.itemId) === offer.sku);
   const slas = (logistics?.slas ?? []).filter(s => s && ['delivery', 'pickup-in-point'].includes(s.deliveryChannel));
   const verified = !!item && item.availability === 'available' && item.quantity >= quantity && slas.length > 0;
+  const noMethodForOrigin = item?.availability === 'cannotBeDelivered' && item.quantity === quantity &&
+    data.items.findLastIndex(matchesOffer) === index && lineLogistics.length === 1 &&
+    Array.isArray(logistics?.slas) && logistics.slas.length === 0;
+  const unavailable = item?.availability === 'withoutStock' || noMethodForOrigin;
   const methods = slas.map(s => ({ channel: s.deliveryChannel, service: s.id, feeBRL: cents(s.price),
     pickupPointId: s.pickupPointId || null, branch: s.pickupStoreInfo?.friendlyName || null,
     distanceKm: Number.isFinite(s.pickupDistance) && s.pickupDistance >= 0 ? s.pickupDistance : null,
-    address: s.pickupStoreInfo?.address || null, ...fulfillmentTiming(s, points.get(s.pickupPointId)) }));
+    ...pickupAddress(s, points.get(s.pickupPointId)), ...fulfillmentTiming(s, points.get(s.pickupPointId)) }));
   return { ...offer, priceScope: verified ? verifiedScope : 'anonymous_online',
-    localStatus: verified ? 'available' : item?.availability === 'withoutStock' ? 'unavailable' : 'unverified',
+    localStatus: verified ? 'available' : unavailable ? 'unavailable' : 'unverified',
+    ...(noMethodForOrigin && {fulfillmentReason:'no_method_for_origin'}),
     ...(verified ? { currentPrice: cents(item.sellingPrice), listPrice: cents(item.listPrice) } : {}),
     requestedQuantity: quantity, methods: verified ? methods : [], observedAt: new Date().toISOString() };
 }
+export { pickupPlaceConflicts, withVerifiedPickup } from './pickup-verification.js';

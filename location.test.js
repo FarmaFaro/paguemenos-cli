@@ -32,3 +32,31 @@ test('one partner basket checks every selected line together after brand consent
   assert.equal(count,1);assert.equal(result.estimatedProductTotalBRL,8);assert.equal(result.status,'fulfillable');
   assert.throws(()=>shoppingItems(['abc'],{generic:['A'],'brand-only':['A']}));
 });
+
+test('generic consent in the terminal stays attached to each pending basket line', async () => {
+  const {quoteShoppingList} = await import('./partner-plan.js');
+  const {readGenericPreferences} = await import('./runner.js');
+  const items = [
+    {query:'Marca A',includeGenerics:false}, {query:'substância'}, {query:'Marca A',quantity:2}, {query:'Marca B'},
+  ];
+  const resolve = async query => ({kind:query === 'substância' ? 'ingredient' : 'brand'});
+  // A consent question must be answerable with no offer or stock source.
+  const result = await quoteShoppingList('partner',{},items,'01001000',resolve);
+  assert.deepEqual(result.pendingBrandItems,[{label:'C',name:'Marca A'},{label:'D',name:'Marca B'}]);
+  assert.deepEqual(result.pendingBrands,['Marca A','Marca B']);
+  const replies = ['A','c'];
+  const prompts = [];
+  const chosen = await readGenericPreferences(items,result.pendingBrandItems,async prompt => {
+    prompts.push(prompt);
+    return replies.shift();
+  });
+  assert.match(prompts[0],/C \(Marca A\).*D \(Marca B\)/);
+  assert.doesNotMatch(prompts[0],/substância/);
+  assert.equal(prompts.length,2);
+  assert.deepEqual(chosen,[items[0],items[1],{...items[2],includeGenerics:true},{...items[3],includeGenerics:false}]);
+  for (const [answer,value] of [['sim',true],['não',false],['nao',false]]) {
+    const picked = await readGenericPreferences(items,result.pendingBrandItems,async () => answer);
+    assert.deepEqual(picked,[items[0],items[1],{...items[2],includeGenerics:value},{...items[3],includeGenerics:value}]);
+  }
+  assert.equal(await readGenericPreferences(items,result.pendingBrandItems,async () => ''),null);
+});

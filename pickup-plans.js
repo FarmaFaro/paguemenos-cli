@@ -1,5 +1,8 @@
+import {maxCheckoutLines} from './vtex.js';
 import {directoryId} from './fixed-store.js';
+import {pickupVerificationStatus} from './pickup-verification.js';
 import {routeFinder} from 'drogasil-cli';
+import {tableLabel} from 'drogasil-cli/retailer-workflows';
 
 // Each block is an independently verified visit or a retailer's joint plan.
 // Two separately quoted orders at the same branch cannot prove joint fulfillment.
@@ -85,8 +88,9 @@ function lineTiming(product, firstMethod, first) {
 function pickupBlock(id, method, products, indices, items) {
   return [{retailerId:id, id:method.pickupPointId, branchId:directoryId(id,method), name:method.branch, address:method.address,
     distanceKm:method.distanceKm, pickups:products.map((p,j) => ({
-      item:indices[j], sku:p.sku, name:p.name, type:p.type, packs:items[indices[j]].quantity ?? 1,
-      unitPriceBRL:p.currentPrice, reportedStock:null, evidence:'quoted_pickup', ...lineTiming(p,method,j===0),
+      item:indices[j], sku:p.sku, ...(p.sellerId && {sellerId:p.sellerId}), name:p.name, type:p.type, packs:items[indices[j]].quantity ?? 1,
+      unitPriceBRL:p.currentPrice, reportedStock:null, evidence:'quoted_pickup',
+      ...(p.pickupVerification && pickupVerificationStatus(p) !== 'verified' && {pickupCoverageIncomplete:true}), ...lineTiming(p,method,j===0),
     }))}];
 }
 
@@ -107,6 +111,50 @@ function partnerBlocks(result, id, indices, items) {
     .map(m => pickupBlock(id,m,products,indices,items));
 }
 
+// Use the same verified visits as the planner. A catalog hit or a delivery
+// quote cannot establish a selectable local pickup option.
+export function numberedOffers(results, items, reports) {
+  const offers = items.map(() => new Map());
+  for (const [index,result] of results.entries()) {
+    const {retailerId} = result;
+    const checkout = result.checkout ?? result;
+    const inventory = result.purchase ?? result;
+    const requested = items.map((_,i) => new Set([
+      ...(inventory.tables?.[i]?.requestedBrandSkus ?? []),
+      ...(checkout.tables?.[i]?.choices ?? []).filter(p => p.role === 'requested').map(p => p.sku),
+    ].map(String)));
+    const blocks = reports?.[index].blocks ?? [
+      ...stockBlocks({...inventory,retailerId},items),
+      ...partnerBlocks(checkout,retailerId,items.map((_,i) => i),items),
+    ];
+    for (const stops of blocks) for (const stop of stops) for (const pick of stop.pickups) {
+      const group = offers[pick.item];
+      if (!group || !pick.sku || stop.id == null) continue;
+      const sku = String(pick.sku);
+      const key = JSON.stringify([retailerId,sku,pick.sellerId ?? null]);
+      const prior = group.get(key);
+      const distanceKm = Number.isFinite(stop.distanceKm) ? stop.distanceKm : null;
+      if (prior && (prior.store.distanceKm ?? Infinity) <= (distanceKm ?? Infinity)) {
+        if (pick.pickupCoverageIncomplete || (distanceKm === null && String(prior.store.id) !== String(stop.id))) prior.closestConfirmed = false;
+        continue;
+      }
+      const store = {id:stop.id,name:stop.name,address:stop.address,distanceKm};
+      group.set(key, {retailerId,sku,...(pick.sellerId && {sellerId:pick.sellerId}),name:pick.name,
+        type:pick.type,requestedBrand:requested[pick.item].has(sku),unitPriceBRL:pick.unitPriceBRL ?? null,
+        packs:pick.packs,reportedStock:pick.reportedStock ?? null,evidence:pick.evidence,store,
+        closestConfirmed:!pick.pickupCoverageIncomplete && distanceKm !== null && (!prior || prior.closestConfirmed)});
+    }
+  }
+  return offers.map((group,i) => {
+    const label = tableLabel(i);
+    const rows = [...group.values()].sort((a,b) => Number(b.requestedBrand) - Number(a.requestedBrand) ||
+      (a.unitPriceBRL ?? Infinity) - (b.unitPriceBRL ?? Infinity) ||
+      finiteDistance(a.store) - finiteDistance(b.store) || a.retailerId.localeCompare(b.retailerId) ||
+      a.sku.localeCompare(b.sku) || String(a.sellerId ?? '').localeCompare(String(b.sellerId ?? '')));
+    return {label, query:items[i].query, rows:rows.map((row,j) => ({option:label+(j+1),...row}))};
+  });
+}
+
 // A completed quote can contain a failed line alongside a usable pickup.
 function quoteProblem(quote) {
   const rows = quote.items ?? quote.products ?? [];
@@ -116,10 +164,43 @@ function quoteProblem(quote) {
     return 'lookup_failed';
   }
   if (['unconfirmed','unverified','unresolved_items'].includes(quote.status) ||
-      rows.some(p => p.localStatus === 'unverified' || p.pickupVerification?.status === 'incomplete')) {
+      rows.some(p => p.localStatus === 'unverified' || pickupVerificationStatus(p) === 'incomplete')) {
     return 'pickup_unknown';
   }
   return null;
+}
+
+// First check groups suggested by individual pickup offers and the remaining
+// items of each split. Only a joint checkout can confirm either stop.
+function* candidatePickupGroups(indices, blocks) {
+  if (indices.length < 3) return;
+  const stores = new Map();
+  for (const [stop] of blocks) {
+    if (stop.pickups.length !== 1) continue;
+    const key = stop.branchId ?? stop.id;
+    if (!stores.has(key)) stores.set(key, new Set());
+    stores.get(key).add(stop.pickups[0].item);
+  }
+  for (const group of [...stores.values()].sort((a,b) => b.size - a.size)) {
+    if (group.size < 2 || group.size >= indices.length) continue;
+    if (group.size <= maxCheckoutLines) yield indices.filter(i => group.has(i));
+    const remaining = indices.length - group.size;
+    if (remaining >= 2 && remaining <= maxCheckoutLines) yield indices.filter(i => !group.has(i));
+  }
+
+  // Checkout sometimes reveals a branch that was absent from every individual
+  // offer. Generate the remaining combinations lazily, largest groups first.
+  for (let size = Math.min(maxCheckoutLines, indices.length - 1); size >= 2; size--) {
+    const positions = Array.from({length:size}, (_,i) => i);
+    while (true) {
+      yield positions.map(p => indices[p]);
+      let j = size - 1;
+      while (j >= 0 && positions[j] === indices.length - size + j) j--;
+      if (j < 0) break;
+      positions[j]++;
+      for (let k = j + 1; k < size; k++) positions[k] = positions[k-1] + 1;
+    }
+  }
 }
 
 async function collectPartnerBlocks(result, items, quoteSubset) {
@@ -136,7 +217,7 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
 
   // The checkout must quote the actual seller and the combined pack count.
   // Expand a combined line back to its original positions only after verification.
-  async function checkSelection(subset, products) {
+  async function checkSelection(subset, products, alternative = true) {
     const groups = new Map();
     for (const [j,p] of products.entries()) {
       const key = JSON.stringify([p.sku,p.sellerId]);
@@ -146,14 +227,15 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
     const grouped = [...groups.values()];
     // The checkout may consolidate the same SKU from different sellers.
     if (new Set(grouped.map(g=>g.product.sku)).size !== grouped.length) return;
+    if (grouped.length > maxCheckoutLines) { limited = true; return; }
     const chosen = grouped.map(({product,indices}) => ({
       query:String(product.sku), selectedSku:String(product.sku), sellerId:product.sellerId,
       quantity:indices.reduce((sum,i)=>sum+(items[i].quantity ?? 1),0),
     }));
     const key = JSON.stringify(chosen);
     if (!fixedCache.has(key)) {
-      if (jointChecks >= 24) { limited = true; return; }
-      jointChecks++;
+      if (alternative && jointChecks >= 24) { limited = true; return; }
+      if (alternative) jointChecks++;
       fixedCache.set(key,quoteSubset(id,grouped.map(g=>g.indices[0]),chosen));
     }
     try {
@@ -172,6 +254,14 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
 
   async function checkCombinations(subset, quote) {
     if (subset.length < 2) return;
+    const selected = subset.map(i => result.tables?.[i]?.verifiedChoices);
+    if (selected.every(rows => rows?.length === 1 && rows[0].sku && rows[0].sellerId)) {
+      const products = selected.map(([offer]) => offer);
+      if (new Set(products.map(p => p.sku)).size < products.length) {
+        await checkSelection(subset,products,false);
+        return;
+      }
+    }
     if (quote.items?.length === subset.length) {
       const products=quote.items;
       if (products.every(p=>p.sku && p.sellerId) && new Set(products.map(p=>p.sku)).size < products.length) {
@@ -203,6 +293,12 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
   const quoteCache = new Map();
   const check = async subset => {
     const key = JSON.stringify(subset.map(i => items[i]));
+    // Reuse the initial catalog pass if each line has exactly one eligible
+    // product and seller. Seller, packs and branch still require a joint quote.
+    const selected = subset.map(i => result.tables?.[i]?.verifiedChoices);
+    if (subset.length > 1 && selected.every(rows => rows?.length === 1 && rows[0].sku && rows[0].sellerId)) {
+      return checkSelection(subset, selected.map(([offer]) => offer), false);
+    }
     if (!quoteCache.has(key)) quoteCache.set(key,quoteSubset(id,subset));
     try {
       const quote = await quoteCache.get(key);
@@ -221,16 +317,22 @@ async function collectPartnerBlocks(result, items, quoteSubset) {
       await checkCombinations(subset,quote);
     } catch { failures.push({itemIndices:subset,reason:'lookup_failed'}); }
   };
-  // For each chain check its locally resolvable part together as well as
-  // separate visits. Bound additional outbound calls on long shopping lists.
-  if (available.length > 12 || (available.length > 2 && items.length > 4)) limited = true;
-  if (available.length > 1 && available.length < items.length) await check(available);
-  if (available.length >= 3 && items.length <= 4) {
-    for (let j=0; j<available.length; j++) {
-      for (let k=j+1; k<available.length; k++) await check([available[j],available[k]]);
+  if (available.length > 1 && available.length < items.length && available.length <= maxCheckoutLines) await check(available);
+  if (available.length > maxCheckoutLines) limited = true;
+  for (const i of available) await check([i]);
+  // At most 25 additional intermediate groups per chain, independent of the
+  // basket size. This covers every proper group of two or more in five lines.
+  const checkedGroups = new Set();
+  for (const group of candidatePickupGroups(available, blocks)) {
+    const key = group.join(',');
+    if (checkedGroups.has(key)) continue;
+    if (checkedGroups.size >= 25) {
+      limited = true;
+      break;
     }
+    checkedGroups.add(key);
+    await check(group);
   }
-  for (const i of available.slice(0,12)) await check([i]);
   return {blocks, failures, limited, singleOutcomes};
 }
 
@@ -245,13 +347,19 @@ function bestPlans(blocks, count) {
   const tour = routeFinder(stores,coordinates);
   const byItem = Array.from({length:count},() => []);
   const reachable = new Set();
+  const minimumLineCost = Array(count).fill(Infinity);
   for (const stops of blocks) {
     const picks = stops.flatMap(s => s.pickups);
     const indices = picks.map(p => p.item);
     if (!indices.length || new Set(indices).size !== indices.length || indices.some(i => i < 0 || i >= count)) continue;
     indices.forEach(i => reachable.add(i));
-    const prices = picks.map(p => cents(p.unitPriceBRL));
-    const cost = prices.includes(null) ? Infinity : prices.reduce((sum,price,i) => sum + price * picks[i].packs,0);
+    let cost = 0;
+    for (const pick of picks) {
+      const unit = cents(pick.unitPriceBRL);
+      const lineCost = unit == null ? Infinity : unit * pick.packs;
+      minimumLineCost[pick.item] = Math.min(minimumLineCost[pick.item], lineCost);
+      cost += lineCost;
+    }
     for (const stop of stops) {
       const key = keyOf(stop);
       stores.set(key,stop);
@@ -306,15 +414,30 @@ function bestPlans(blocks, count) {
     if (reachable.size - skipped < covered) return;
     if (++nodes > 50000 || (nodes % 64 === 0 && performance.now() > deadline)) { limited = true; return; }
     while (i < count && (usedItems.has(i) || !reachable.has(i))) i++;
+    // When at most the incumbent coverage is possible, every remaining
+    // reachable line must be included to tie it. Its cheapest observed line
+    // price is a lower bound, including prices offered only in joint quotes.
+    let lowerCost = cost;
+    for (let j = i; j < count; j++) {
+      if (reachable.has(j) && !usedItems.has(j)) lowerCost += minimumLineCost[j];
+    }
     if (i === count) return consider(selected,cost,usedItems.size);
     for (const block of byItem[i]) {
       if (limited) break;
       if (block.indices.some(j => usedItems.has(j))) continue;
       const quoted = block.stops.filter(stop => stop.pickups.some(p => p.evidence === 'quoted_pickup')).map(keyOf);
       if (quoted.some(key => usedStops.has(key)) || block.keys.some(key => quotedStops.has(key))) continue;
+      const added = block.keys.filter(k => !usedStops.has(k));
+      if (reachable.size - skipped === covered && fewest) {
+        const stops = usedStops.size + added.length;
+        const price = lowerCost + block.premium;
+        const canImproveStops = stops <= fewest.plan.stopCount;
+        const canImprovePrice = Number.isFinite(price) && (!cheapest || price < cheapest.rank[0] ||
+          (price === cheapest.rank[0] && stops <= cheapest.plan.stopCount));
+        if (!canImproveStops && !canImprovePrice) continue;
+      }
       quoted.forEach(key => quotedStops.add(key));
       block.indices.forEach(j => usedItems.add(j));
-      const added = block.keys.filter(k => !usedStops.has(k));
       added.forEach(k => usedStops.add(k));
       selected.push(block);
       visit(i+1,cost+block.cost,skipped);
@@ -326,6 +449,16 @@ function bestPlans(blocks, count) {
     // A branch may fulfill later items even when this line is missing or
     // incompatible with a joint quote. A complete result prunes every skip.
     if (allowPartial && !limited && reachable.size - skipped > covered) visit(i+1,cost,skipped+1);
+  }
+  // Price each block relative to the cheapest verified lines it covers.
+  // A joint quote can cost more than one line and still be the best purchase.
+  for (const entries of byItem) {
+    for (const entry of entries) {
+      entry.premium = Number.isFinite(entry.cost) ?
+        entry.indices.reduce((extra, j) => extra - minimumLineCost[j], entry.cost) : Infinity;
+      if (entry.indices.length === count) consider([entry],entry.cost,count);
+    }
+    entries.sort((a,b) => a.premium - b.premium || b.indices.length - a.indices.length);
   }
   // Prioritize complete itineraries within the search budget.
   if (reachable.size === count) visit(0,0,0);
@@ -391,7 +524,9 @@ export async function crossRetailerPlans(results, items, quoteSubset) {
 }
 
 const reasonText = {
+  selected_at_other_retailer:'a pessoa escolheu este item em outra rede',
   catalog_miss:'apresentação não encontrada no catálogo consultado',
+  conflicting_bottle_volume:'o título e a ficha da rede informam volumes diferentes para o frasco',
   reference_missing:'sem referência para identificar essa apresentação',
   presentation_choice:'é preciso escolher a apresentação ou o fabricante',
   catalog_failed:'falha na consulta ao catálogo',
@@ -402,6 +537,7 @@ const reasonText = {
   pickup_not_offered:'o site não ofereceu retirada da quantidade pedida',
   joint_unconfirmed:'há uma opção individual, mas a combinação com as demais retiradas ficou sem confirmação',
   pickup_unknown:'retirada a confirmar',
+  selected_offer_unavailable:'a oferta escolhida deixou de aparecer para este vendedor',
 };
 
 export function describeUnfilled(line) {
@@ -418,7 +554,9 @@ function lineOutcome(result,report,i) {
   const status = catalog?.status ?? stock?.status;
   if (report.blocks.some(stops => stops.some(s => s.pickups.some(p => p.item === i)))) return 'joint_unconfirmed';
   if (catalog?.needsSelection || stock?.needsSelection || ['ambiguous','choose_manufacturer','choose_reference','presentation_options','conflicting_release'].includes(status)) return 'presentation_choice';
+  if (status === 'incomplete_presentation' && catalog?.presentationIssues?.some(issue => issue.status === 'conflicting_bottle_volume')) return 'conflicting_bottle_volume';
   if (status === 'catalog_lookup_failed' || status === 'source_failed') return 'catalog_failed';
+  if (status === 'selected_offer_unavailable' || status === 'selected_at_other_retailer') return status;
   if (['no_match','requested_brand_not_found','preference_unavailable','selected_presentation_unverified'].includes(status)) return 'catalog_miss';
   if (status === 'no_reference') return 'reference_missing';
   if (status === 'partial' && !catalog?.choices?.length) return 'catalog_failed';
@@ -457,6 +595,7 @@ function summarizePlans(reports,results,items,solution) {
     extraKm:cheapest.roundTripKm == null || fewest.roundTripKm == null ? null : cheapest.roundTripKm-fewest.roundTripKm,
   } : null;
   return {status:fewest && !partial ? 'complete' : 'no_complete_plan_verified',
+    optionTables:numberedOffers(results,items,reports),
     scope:'verified_pickup_and_branch_plans',distanceBasis:'straight_line_round_trip',feesIncluded:false,
     plans:partial ? [] : plans, comparison:partial ? null : comparison,
     ...(partial && {partialBasket:{filledCount:covered,requestedCount:items.length,plans,comparison,

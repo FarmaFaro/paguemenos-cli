@@ -26,6 +26,8 @@ function physicalProducts(retailer, offers) {
 // Titles from the reference catalog clarify a pack. Keep the retailer's offer
 // and inventory lists reserved for products verified against its own catalog.
 export function referenceDetails(selection) {
+  if (selection.presentationIssues?.length) return {presentationIssues:selection.presentationIssues,
+    ...(selection.missingFields && {missingFields:selection.missingFields})};
   if (selection.registeredPresentation) {
     const {registeredPresentation,requestedBrand,comparisonOptions,comparisonStatus,comparisonQuoteStatus} = selection;
     return {registeredPresentation,requestedBrand,comparisonOptions,comparisonStatus,comparisonQuoteStatus};
@@ -38,7 +40,8 @@ export function referenceDetails(selection) {
 function prepare(retailer, items, selections) {
   return selections.map((selection,i) => {
     const item=items[i];
-    const products=physicalProducts(retailer,selection.products ?? []);
+    const offers=selection.products ?? [];
+    const products=physicalProducts(retailer,item.sellerId ? offers.filter(row=>sellers[retailer].has(fold(row.seller))) : offers);
     const status=selection.status==='choose_reference' ? 'ambiguous' : selection.status;
     return {products, table:{...item, label:tableLabel(i), status, quantity:item.quantity ?? 1,
       selectedSku:item.sku, requestedBrandSkus:products.filter(p=>p.role==='requested').map(p=>p.sku),
@@ -119,7 +122,8 @@ export async function physicalShopping(retailer, source, items, selections, orig
   const incomplete=directoryFailed || feedFailed || distanceUnknown || !feed ||
     [...stocks.values()].some(s=>!s.stores.length || s.stores.some(b=>b.quantity==null));
   const coverage={scope:'branches_returned_by_retailer_locator',checkedStores:initial.length,radiusKm:initial.at(-1)?.distanceKm ?? null,
-    allZero,canExpand:canExpand && !expanded,stockUnknown:incomplete};
+    allZero,canExpand:canExpand && !expanded,stockUnknown:incomplete,
+    ...(!allowExpansion && {expansionBlockedByCheckout:true})};
   const coordinatesFor=async()=>new Map(unique.filter(s=>Number.isFinite(s.address?.latitude) && Number.isFinite(s.address?.longitude))
     .map(s=>[s.id,s.address]));
   const plan=await planFromInventory(prepared,stocks,{store:store ? 'nearest' : undefined,nearestStore:initial[0],coverage,coordinatesFor,includeBranchChoices,
