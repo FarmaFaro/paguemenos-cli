@@ -1,6 +1,7 @@
 import { physicalShopping, permitsStockExpansion } from './branch-shopping.js';
 import { inventoryConfig } from './branch-inventory.js';
 import { fixedStoreSource } from './fixed-store.js';
+import { pickupVerificationStatus } from './pickup-verification.js';
 export { fixedStoreSource } from './fixed-store.js';
 import { retailerComparison } from 'drogasil-cli/retailer-workflows';
 
@@ -37,7 +38,7 @@ export async function quoteLocalOptions(result, source, origin, quantity) {
     try {
       const quote = await source.local(row, origin, quantity);
       if (quote.localStatus === 'lookup_failed') failures++;
-      if (quote.pickupVerification && quote.pickupVerification.status !== 'verified') partial = true;
+      if (quote.pickupVerification && pickupVerificationStatus(quote) !== 'verified') partial = true;
       const pickup = quote.methods.filter(m => m.channel === 'pickup-in-point' && m.pickupPointId);
       const measured = pickup.length && pickup.every(m => Number.isFinite(m.distanceKm));
       const closest = measured ? pickup.reduce((a,b) => a.distanceKm <= b.distanceKm ? a : b) : null;

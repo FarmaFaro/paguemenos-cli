@@ -4,7 +4,11 @@ export function directoryId(retailer, method) {
   const id = method.pickupPointId ?? '';
   const pattern = retailer === 'paguemenos' ? /^paguemenos(\d+)_[\w-]+$/i : null;
   const match = pattern?.exec(id);
-  return match ? match[1].replace(/^0+(?=\d)/, '') : null;
+  if (!match) return null;
+  const code = match[1].replace(/^0+(?=\d)/,'');
+  if (method.directoryBranchId == null) return code;
+  const published = String(method.directoryBranchId);
+  return published.replace(/^0+(?=\d)/,'') === code ? published : null;
 }
 
 async function locate(source, origin, selector) {
@@ -14,6 +18,7 @@ async function locate(source, origin, selector) {
       .sort((a,b) => a.distanceKm - b.distanceKm || String(a.id).localeCompare(String(b.id)));
     const branch = selector === 'nearest' ? measured[0] : stores.find(s => String(s.id) === selector);
     return {selector, status:branch ? 'identified' : 'store_unconfirmed', branch:branch ?? null,
+      coverage:{scope:'retailer_directory',complete:null},
       storesWithDistance:measured.length, storesInDirectoryResult:stores.length};
   } catch { return {selector, status:'directory_failed', branch:null}; }
 }
@@ -31,6 +36,7 @@ function atBranch(retailer, branch, quote, offer, quantity) {
       Array.isArray(quote.methods) && quote.methods.length && pickup.every(m => directoryId(retailer,m) !== null)))) pickupAtStore = 'not_offered';
   const price = methods.length ? quote : offer;
   return {...price, methods, requestedQuantity:quantity, branchQuantity:null, pickupAtStore,
+    ...(exact && quote.fulfillmentReason && {fulfillmentReason:quote.fulfillmentReason}),
     ...(exact && quote.pickupVerification && {pickupVerification:quote.pickupVerification}),
     localStatus:pickupAtStore === 'lookup_failed' ? 'lookup_failed' : methods.length ? 'available' : 'unverified'};
 }
