@@ -23,6 +23,6 @@
     "test": "node --test"
   },
   "dependencies": {
-    "drogasil-cli": "https://codeload.github.com/farmafaro/drogasil-cli/tar.gz/10ab26cfa10f16992bd32835e0d3a177989381df"
+    "drogasil-cli": "https://codeload.github.com/farmafaro/drogasil-cli/tar.gz/515a7e053e6546c263199904137d33e9dbde907d"
   }
 }

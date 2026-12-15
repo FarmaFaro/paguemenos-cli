@@ -1,35 +1,24 @@
 import {maxCheckoutLines} from './vtex.js';
 import {directoryId} from './fixed-store.js';
 import {pickupVerificationStatus} from './pickup-verification.js';
-import {routeFinder} from 'drogasil-cli';
 import {tableLabel} from 'drogasil-cli/retailer-workflows';
 
 // Each block is an independently verified visit or a retailer's joint plan.
 // Two separately quoted orders at the same branch cannot prove joint fulfillment.
 const cents = value => Number.isFinite(value) && value >= 0 ? Math.round(value * 100) : null;
-// A caller may rank stops by another distance, such as driving distance, with
-// rankKm. distanceKm stays the straight line that round trips are measured in.
+// Each stop is described by its own distance from the origin; no round trip is
+// computed. A caller may rank stops by another distance, such as driving
+// distance, with rankKm. distanceKm stays the reported straight line.
 const finiteDistance = stop => Number.isFinite(stop.rankKm) ? stop.rankKm :
   Number.isFinite(stop.distanceKm) ? stop.distanceKm : Infinity;
 const rankFields = place => ({...(Number.isFinite(place.rankKm) && {rankKm:place.rankKm}),
   ...(place.distance && {distance:place.distance})});
 
 const money = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
-const kilometers = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:2});
-
-export function describePlanDifference({savingsBRL, extraStops, extraKm}) {
+export function describePlanDifference({savingsBRL, extraStops}) {
   const stops = extraStops === 0 ? 'o mesmo número de paradas' :
     extraStops + (extraStops === 1 ? ' parada a mais' : ' paradas a mais');
-  let distance = 'diferença de distância a confirmar';
-  if (Number.isFinite(extraKm)) {
-    const meters = Math.round(Math.abs(extraKm) * 1000);
-    if (meters === 0) distance = 'a mesma distância estimada de ida e volta';
-    else {
-      const magnitude = meters < 1000 ? meters + ' m' : kilometers.format(meters / 1000) + ' km';
-      distance = magnitude + (extraKm > 0 ? ' a mais' : ' a menos') + ' de ida e volta em linha reta';
-    }
-  }
-  return 'Economia de ' + money.format(savingsBRL) + ' no total estimado, com ' + stops + ' e ' + distance + '.';
+  return 'Economia de ' + money.format(savingsBRL) + ' no total estimado, com ' + stops + '.';
 }
 
 export function describePickupStop(stop) {
@@ -348,11 +337,7 @@ function betterRank(a,b) {
 
 function bestPlans(blocks, count) {
   const keyOf = s => s.retailerId + ':' + (s.branchId ?? s.id);
-  const stores = new Map(), coordinates = new Map(), ranked = new Map();
-  const tour = routeFinder(stores,coordinates);
-  // Same stops with rankKm as the distance from the origin. Without rankKm
-  // both tours are identical.
-  const rankTour = routeFinder(ranked,coordinates);
+  const stores = new Map();
   const byItem = Array.from({length:count},() => []);
   const reachable = new Set();
   const minimumLineCost = Array(count).fill(Infinity);
@@ -368,15 +353,7 @@ function bestPlans(blocks, count) {
       minimumLineCost[pick.item] = Math.min(minimumLineCost[pick.item], lineCost);
       cost += lineCost;
     }
-    for (const stop of stops) {
-      const key = keyOf(stop);
-      stores.set(key,stop);
-      ranked.set(key,{distanceKm:Number.isFinite(stop.rankKm) ? stop.rankKm : stop.distanceKm});
-      const [longitude,latitude] = stop.address?.geoCoordinates ?? [];
-      const point = stop.coordinates ?? {longitude,latitude};
-      if (Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180 &&
-          Number.isFinite(point.latitude) && Math.abs(point.latitude) <= 90) coordinates.set(key,point);
-    }
+    for (const stop of stops) stores.set(keyOf(stop),stop);
     const entry = {stops, indices, keys:stops.map(keyOf), cost};
     byItem[Math.min(...indices)].push(entry);
   }
@@ -409,13 +386,12 @@ function bestPlans(blocks, count) {
       cheapest = undefined;
     }
     if (fewest && cheapest && visits.size > fewest.plan.stopCount && cost > cheapest.rank[0]) return;
-    const route = tour(visits.keys());
-    const stops = route.ids.map(id => visits.get(id));
-    const distance = rankTour(visits.keys()).km ?? route.km ?? Infinity;
+    // Stops nearest first. Plans compare stops and price, then the sum of
+    // the stops' distances from the origin.
+    const stops = [...visits.values()].sort((a,b) => finiteDistance(a) - finiteDistance(b) || keyOf(a).localeCompare(keyOf(b)));
     const proximity = stops.reduce((sum,s) => sum + finiteDistance(s),0);
-    const fewRank = [stops.length,distance,cost,proximity], priceRank = [cost,stops.length,distance,proximity];
-    const plan = {stopCount:stops.length,roundTripKm:route.km,routeExactAmongChosenStops:route.exact,
-      totalBRL:Number.isFinite(cost) ? cost/100 : null,stops};
+    const fewRank = [stops.length,proximity,cost], priceRank = [cost,stops.length,proximity];
+    const plan = {stopCount:stops.length,totalBRL:Number.isFinite(cost) ? cost/100 : null,stops};
     if (!fewest || betterRank(fewRank,fewest.rank)) fewest = {rank:fewRank,plan};
     if (Number.isFinite(cost) && (!cheapest || betterRank(priceRank,cheapest.rank))) cheapest = {rank:priceRank,plan};
   }
@@ -601,11 +577,10 @@ function summarizePlans(reports,results,items,solution) {
   const comparison = sameLines && cheapest && fewest?.totalBRL != null && fewest !== cheapest ? {
     savingsBRL:(cents(fewest.totalBRL)-cents(cheapest.totalBRL))/100,
     extraStops:cheapest.stopCount-fewest.stopCount,
-    extraKm:cheapest.roundTripKm == null || fewest.roundTripKm == null ? null : cheapest.roundTripKm-fewest.roundTripKm,
   } : null;
   return {status:fewest && !partial ? 'complete' : 'no_complete_plan_verified',
     optionTables:numberedOffers(results,items,reports),
-    scope:'verified_pickup_and_branch_plans',distanceBasis:'straight_line_round_trip',feesIncluded:false,
+    scope:'verified_pickup_and_branch_plans',feesIncluded:false,
     plans:partial ? [] : plans, comparison:partial ? null : comparison,
     ...(partial && {partialBasket:{filledCount:covered,requestedCount:items.length,plans,comparison,
       ...(covered === 0 && {unfilled:pending})}}),

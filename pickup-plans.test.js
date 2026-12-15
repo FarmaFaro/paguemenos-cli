@@ -96,12 +96,12 @@ test('checks exact combinations of eligible products with their sellers and chec
   assert.deepEqual(plans.plans[0].stops[0].pickups.map(p=>p.sku),['12','22']);
 });
 
-test('shopper tradeoff distinguishes longer, shorter, equal and unknown round trips', () => {
-  const describe = (extraKm, extraStops=1) => describePlanDifference({savingsBRL:8.4,extraStops,extraKm});
-  assert.match(describe(1.2), /8,40.*1 parada a mais.*1,2 km a mais.*linha reta/);
-  assert.match(describe(-0.24, 2), /2 paradas a mais.*240 m a menos/);
-  assert.match(describe(0, 0), /mesmo número de paradas.*mesma distância/);
-  assert.match(describe(null), /diferença de distância a confirmar/);
+test('shopper tradeoff names the savings and the change in stops, with no round trip', () => {
+  const describe = extraStops => describePlanDifference({savingsBRL:8.4,extraStops});
+  assert.equal(describe(1), 'Economia de R$\u00a08,40 no total estimado, com 1 parada a mais.');
+  assert.match(describe(2), /2 paradas a mais\.$/);
+  assert.match(describe(0), /mesmo número de paradas\.$/);
+  assert.doesNotMatch(describe(1), /ida e volta|linha reta/);
 });
 
 test('four eligible items keep a verified three-item pickup in both purchase objectives', async () => {
@@ -469,7 +469,7 @@ test('a cheaper third-chain pickup survives dense two-chain options for the same
   }
 });
 
-test('rankKm chooses the closest stop by that distance while round trips stay in straight line', async () => {
+test('rankKm chooses the closest stop by that distance and plans carry no round trip', async () => {
   // By straight line A is closer; by car B is.
   const point = (id, km, rankKm) => ({channel:'pickup-in-point', pickupPointId:id, branch:id, distanceKm:km,
     ...(rankKm != null && {rankKm, distance:{basis:'driving', drivingKm:rankKm}})});
@@ -483,7 +483,7 @@ test('rankKm chooses the closest stop by that distance while round trips stay in
   assert.equal(stop.id, 'paguemenos00129_b');
   assert.equal(stop.rankKm, 1.5);
   assert.deepEqual(stop.distance, {basis:'driving', drivingKm:1.5});
-  assert.equal(driving.plans[0].roundTripKm, 1.2, 'twice the straight line to the chosen stop');
+  assert.equal('roundTripKm' in driving.plans[0], false);
   const [row] = driving.optionTables[0].rows;
   assert.equal(row.store.id, 'paguemenos00129_b');
   assert.equal(row.store.distanceKm, 0.6);

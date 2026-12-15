@@ -34,7 +34,8 @@ test('compact rows, fixed-store zero, hidden joint stop and cheaper two-stop pla
   assert.equal(plan.tables[1].rows[0].store.id,'2');
   assert.deepEqual(plan.plans.map(p=>[p.objective,p.stopCount,p.totalBRL]),[['fewest_stores',1,18],['lowest_price',2,11]]);
   assert.equal(plan.plans[0].stops[0].id,'3');assert.equal(plan.tradeoff.savingsBRL,7);
-  assert.equal(plan.tradeoff.extraStops,1);assert.ok(plan.plans.every(p=>Number.isFinite(p.roundTripKm)));
+  assert.equal(plan.tradeoff.extraStops,1);assert.ok(plan.plans.every(p=>!('roundTripKm' in p)));
+  assert.ok(plan.plans.every(p=>p.stops.every((s,i,all)=>Number.isFinite(s.distanceKm)&&(i===0||all[i-1].distanceKm<=s.distanceKm))),'stops nearest first');
   const fixed=await physicalShopping(retailer,source,items,matches,origin,{store:'nearest'},config);
   assert.equal(fixed.fixedBranchId,'1');
   assert.deepEqual(fixed.tables[0].rows.map(r=>r.store.quantity),[0,1]);
