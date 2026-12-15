@@ -386,11 +386,11 @@ function printShoppingResult(result) {
     const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
     for (const plan of itinerary.plans) {
       const total=plan.totalBRL == null ? 'total a confirmar' : money.format(plan.totalBRL);
-      const distance=plan.roundTripKm == null ? 'distância a confirmar' : plan.roundTripKm.toFixed(2)+' km de ida e volta em linha reta';
       const scope = result.pickupPlans.searchLimited || result.pickupPlans.lookupFailures.length ? ' entre as combinações verificadas' : '';
-      console.log(titles[plan.objective]+scope+' · '+total+' · '+distance);
+      console.log(titles[plan.objective]+scope+' · '+total);
       for (const [i,stop] of plan.stops.entries()) {
-        console.log((i+1)+'. '+describePickupStop(stop));
+        const km = Number.isFinite(stop.distanceKm) ? ' · '+stop.distanceKm.toFixed(1).replace('.',',')+' km em linha reta' : '';
+        console.log((i+1)+'. '+describePickupStop(stop)+km);
         for (const p of stop.pickups) {
           const estimate = describePickupEstimate(p);
           console.log('   '+p.packs+' × '+p.name+(estimate ? ' · previsão de retirada: '+estimate : ''));
