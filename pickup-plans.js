@@ -7,7 +7,12 @@ import {tableLabel} from 'drogasil-cli/retailer-workflows';
 // Each block is an independently verified visit or a retailer's joint plan.
 // Two separately quoted orders at the same branch cannot prove joint fulfillment.
 const cents = value => Number.isFinite(value) && value >= 0 ? Math.round(value * 100) : null;
-const finiteDistance = stop => Number.isFinite(stop.distanceKm) ? stop.distanceKm : Infinity;
+// A caller may rank stops by another distance, such as driving distance, with
+// rankKm. distanceKm stays the straight line that round trips are measured in.
+const finiteDistance = stop => Number.isFinite(stop.rankKm) ? stop.rankKm :
+  Number.isFinite(stop.distanceKm) ? stop.distanceKm : Infinity;
+const rankFields = place => ({...(Number.isFinite(place.rankKm) && {rankKm:place.rankKm}),
+  ...(place.distance && {distance:place.distance})});
 
 const money = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
 const kilometers = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:2});
@@ -63,7 +68,7 @@ function stockBlocks(result, items) {
       const {store} = product;
       const packs = items[i].quantity ?? 1;
       if (!store?.id || !Number.isFinite(store.quantity) || store.quantity < packs) continue;
-      blocks.push([{id:store.id, name:store.name, address:store.address, distanceKm:store.distanceKm,
+      blocks.push([{id:store.id, name:store.name, address:store.address, distanceKm:store.distanceKm, ...rankFields(store),
         retailerId:result.retailerId, pickups:[{item:i, name:product.name, sku:product.sku, type:product.type,
           packs, unitPriceBRL:product.referencePriceBRL, reportedStock:store.quantity, evidence:'reported_branch_stock'}]}]);
     }
@@ -87,7 +92,7 @@ function lineTiming(product, firstMethod, first) {
 
 function pickupBlock(id, method, products, indices, items) {
   return [{retailerId:id, id:method.pickupPointId, branchId:directoryId(id,method), name:method.branch, address:method.address,
-    distanceKm:method.distanceKm, pickups:products.map((p,j) => ({
+    distanceKm:method.distanceKm, ...rankFields(method), pickups:products.map((p,j) => ({
       item:indices[j], sku:p.sku, ...(p.sellerId && {sellerId:p.sellerId}), name:p.name, type:p.type, packs:items[indices[j]].quantity ?? 1,
       unitPriceBRL:p.currentPrice, reportedStock:null, evidence:'quoted_pickup',
       ...(p.pickupVerification && pickupVerificationStatus(p) !== 'verified' && {pickupCoverageIncomplete:true}), ...lineTiming(p,method,j===0),
@@ -134,11 +139,11 @@ export function numberedOffers(results, items, reports) {
       const key = JSON.stringify([retailerId,sku,pick.sellerId ?? null]);
       const prior = group.get(key);
       const distanceKm = Number.isFinite(stop.distanceKm) ? stop.distanceKm : null;
-      if (prior && (prior.store.distanceKm ?? Infinity) <= (distanceKm ?? Infinity)) {
+      if (prior && finiteDistance(prior.store) <= finiteDistance(stop)) {
         if (pick.pickupCoverageIncomplete || (distanceKm === null && String(prior.store.id) !== String(stop.id))) prior.closestConfirmed = false;
         continue;
       }
-      const store = {id:stop.id,name:stop.name,address:stop.address,distanceKm};
+      const store = {id:stop.id,name:stop.name,address:stop.address,distanceKm,...rankFields(stop)};
       group.set(key, {retailerId,sku,...(pick.sellerId && {sellerId:pick.sellerId}),name:pick.name,
         type:pick.type,requestedBrand:requested[pick.item].has(sku),unitPriceBRL:pick.unitPriceBRL ?? null,
         packs:pick.packs,reportedStock:pick.reportedStock ?? null,evidence:pick.evidence,store,
@@ -343,8 +348,11 @@ function betterRank(a,b) {
 
 function bestPlans(blocks, count) {
   const keyOf = s => s.retailerId + ':' + (s.branchId ?? s.id);
-  const stores = new Map(), coordinates = new Map();
+  const stores = new Map(), coordinates = new Map(), ranked = new Map();
   const tour = routeFinder(stores,coordinates);
+  // Same stops with rankKm as the distance from the origin. Without rankKm
+  // both tours are identical.
+  const rankTour = routeFinder(ranked,coordinates);
   const byItem = Array.from({length:count},() => []);
   const reachable = new Set();
   const minimumLineCost = Array(count).fill(Infinity);
@@ -363,6 +371,7 @@ function bestPlans(blocks, count) {
     for (const stop of stops) {
       const key = keyOf(stop);
       stores.set(key,stop);
+      ranked.set(key,{distanceKm:Number.isFinite(stop.rankKm) ? stop.rankKm : stop.distanceKm});
       const [longitude,latitude] = stop.address?.geoCoordinates ?? [];
       const point = stop.coordinates ?? {longitude,latitude};
       if (Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180 &&
@@ -402,7 +411,7 @@ function bestPlans(blocks, count) {
     if (fewest && cheapest && visits.size > fewest.plan.stopCount && cost > cheapest.rank[0]) return;
     const route = tour(visits.keys());
     const stops = route.ids.map(id => visits.get(id));
-    const distance = route.km ?? Infinity;
+    const distance = rankTour(visits.keys()).km ?? route.km ?? Infinity;
     const proximity = stops.reduce((sum,s) => sum + finiteDistance(s),0);
     const fewRank = [stops.length,distance,cost,proximity], priceRank = [cost,stops.length,distance,proximity];
     const plan = {stopCount:stops.length,roundTripKm:route.km,routeExactAmongChosenStops:route.exact,
